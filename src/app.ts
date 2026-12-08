@@ -73,7 +73,8 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.get("/kalyan.apk", (_req, res, next) => {
-  res.download(path.join(landingPageDirectory, "kalyan.apk"), "kalyan.apk", (error) => {
+  res.attachment("kalyan.apk");
+  res.sendFile(path.join(landingPageDirectory, "kalyan.apk"), (error) => {
     if (error) next(error);
   });
 });
