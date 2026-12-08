@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#080603" />
+  <title>Download Kalyan App</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #080603; }
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 0;
+    }
+    .poster-wrap {
+      position: relative;
+      width: min(100%, 520px);
+      line-height: 0;
+      overflow: hidden;
+      background: #080603;
+    }
+    .poster {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    /* Transparent clickable layer exactly over the poster's Download button. */
+    .download-hotspot {
+      position: absolute;
+      left: 7.2%;
+      top: 66.5%;
+      width: 85.6%;
+      height: 7.4%;
+      display: block;
+      border-radius: 999px;
+      cursor: pointer;
+      background: transparent;
+      -webkit-tap-highlight-color: transparent;
+      outline-offset: 4px;
+    }
+    .download-hotspot:focus-visible {
+      outline: 3px solid #fff;
+    }
+  </style>
+</head>
+<body>
+  <main class="poster-wrap">
+    <img class="poster" src="kalyan-poster.png" alt="Kalyan App promotional poster" />
+    <a class="download-hotspot" href="https://kalyan-matka.online/kalyan.apk" download aria-label="Download Kalyan App" title="Download Kalyan App"></a>
+  </main>
+</body>
+</html>

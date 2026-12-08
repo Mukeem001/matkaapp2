@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import path from "path";
 
 const app: Express = express();
+const landingPageDirectory = path.resolve(process.cwd(), "landing-page");
 
 // ✅ Security and Performance Headers
 app.use((req, res, next) => {
@@ -71,19 +72,9 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// ✅ Welcome API
+app.use(express.static(landingPageDirectory, { index: false }));
 app.get("/", (_req, res) => {
-  res.json({
-    message: "Welcome to Matka Admin API Server",
-    version: "1.0.0",
-    status: "Server is running successfully",
-    timestamp: new Date().toISOString(),
-    endpoints: {
-      api: "/api",
-      health: "/health",
-      downloads: "/downloads",
-    },
-  });
+  res.sendFile(path.join(landingPageDirectory, "index.html"));
 });
 
 // ✅ Health Check
