@@ -8,11 +8,63 @@ import { getTodayDateIST, parseTimeString } from "./date-utils.js";
 
 let schedulerTask: cron.ScheduledTask | null = null;
 let midnightResetTask: cron.ScheduledTask | null = null;
+let keepAliveTask: cron.ScheduledTask | null = null;
 let lastRunAt: Date | null = null;
 let lastMidnightResetDate: string | null = null;  // Track last reset date (YYYY-MM-DD)
 let isRunning = false;
+let keepAlivePingInProgress = false;
 let lastMarketStatus: Map<number, boolean> = new Map(); // Track market status changes to detect closures
 const SCHEDULER_INTERVAL_MINUTES = 5;
+const KEEP_ALIVE_INTERVAL_MINUTES = 10;
+
+async function pingKeepAliveUrl(url: string): Promise<void> {
+  if (keepAlivePingInProgress) {
+    console.log("[Keep Alive] Previous ping is still in progress; skipping this tick");
+    return;
+  }
+
+  keepAlivePingInProgress = true;
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+
+    await response.body?.cancel();
+    console.log(`[Keep Alive] Ping successful (HTTP ${response.status})`);
+  } catch (error) {
+    console.error("[Keep Alive] Ping failed:", error);
+  } finally {
+    keepAlivePingInProgress = false;
+  }
+}
+
+function startKeepAlive(): void {
+  if (keepAliveTask) {
+    return;
+  }
+
+  const configuredUrl = process.env.KEEP_ALIVE_URL?.trim();
+  if (!configuredUrl) {
+    console.warn("[Keep Alive] KEEP_ALIVE_URL is not set; keep-alive pings are disabled");
+    return;
+  }
+
+  const url = new URL(configuredUrl);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("KEEP_ALIVE_URL must use HTTP or HTTPS");
+  }
+
+  void pingKeepAliveUrl(url.toString());
+  keepAliveTask = cron.schedule(`*/${KEEP_ALIVE_INTERVAL_MINUTES} * * * *`, () => {
+    void pingKeepAliveUrl(url.toString());
+  });
+  console.log(`[Keep Alive] Started — pinging configured URL every ${KEEP_ALIVE_INTERVAL_MINUTES} minutes`);
+}
 
 // Helper function to get current time in minutes since midnight (IST)
 function getCurrentTimeInMinutes(): number {
@@ -240,6 +292,8 @@ export function startScheduler() {
     return;
   }
 
+  startKeepAlive();
+
   // The scrape loop is heavy and can exceed a one-minute timer, so use a 5-minute cadence
   // to avoid repeated missed-execution warnings and overlapping jobs.
   schedulerTask = cron.schedule(`*/${SCHEDULER_INTERVAL_MINUTES} * * * *`, async () => {
@@ -423,6 +477,12 @@ export function stopScheduler() {
     midnightResetTask.stop();
     midnightResetTask = null;
     console.log("[Daily Reset] Stopped");
+  }
+
+  if (keepAliveTask) {
+    keepAliveTask.stop();
+    keepAliveTask = null;
+    console.log("[Keep Alive] Stopped");
   }
 }
 

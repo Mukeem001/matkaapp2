@@ -6,7 +6,7 @@ services:
     runtime: node-20
     region: oregon
     buildCommand: "npm install --legacy-peer-deps && npx tsc --build tsconfig.json && cd lib/db && npm run push"
-    startCommand: "cd artifacts/api-server && node dist/index.js"
+    startCommand: "npm start"
     healthCheckPath: /api/healthz
     healthCheckInterval: 300
     envVars:
@@ -18,10 +18,14 @@ services:
         value: "true"
       - key: DATABASE_URL
         sync: false
-      - key: APP_URL
-        value: https://matka-api-server.onrender.com
       - key: JWT_SECRET
         sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: FRONTEND_URL_WWW
+        sync: false
+      - key: KEEP_ALIVE_URL
+        value: https://matka-api-server-3xgu.onrender.com/
       - key: PNPM_HOME
         value: /opt/render/.pnpm
       - key: NPM_CONFIG_REGISTRY
