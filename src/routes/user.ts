@@ -108,6 +108,7 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     referralCode: user.referralCode,
     referredBy: user.referredBy,
     totalReferrals: user.totalReferrals,
+    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });
@@ -141,6 +142,7 @@ router.put("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),
+    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     isBlocked: user.isBlocked,
     createdAt: user.createdAt.toISOString(),
   });

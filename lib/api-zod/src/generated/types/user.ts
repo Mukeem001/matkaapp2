@@ -17,4 +17,5 @@ export interface User {
   referralCode?: string;
   referredBy?: string | null;
   totalReferrals?: number;
+  totalReferralEarnings: number;
 }

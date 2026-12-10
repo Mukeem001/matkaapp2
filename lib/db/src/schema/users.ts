@@ -17,6 +17,7 @@ export const usersTable = pgTable("users", {
     .default(sql`'KALYAN' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 12))`),
   referredBy: text("referred_by"),
   totalReferrals: integer("total_referrals").notNull().default(0),
+  totalReferralEarnings: numeric("total_referral_earnings", { precision: 12, scale: 2 }).notNull().default("0"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [unique("users_referral_code_unique").on(table.referralCode)]);
 

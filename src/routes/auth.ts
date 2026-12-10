@@ -87,6 +87,7 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
         referralCode: user.referralCode,
         referredBy: user.referredBy,
         totalReferrals: user.totalReferrals,
+        totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
         createdAt: user.createdAt.toISOString(),
       },
     });
@@ -160,6 +161,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
           .set({
             totalReferrals: sql`${usersTable.totalReferrals} + 1`,
             walletBalance: sql`${usersTable.walletBalance} + ${referralBonusAmount.toFixed(2)}`,
+            totalReferralEarnings: sql`${usersTable.totalReferralEarnings} + ${referralBonusAmount.toFixed(2)}`,
           })
           .where(eq(usersTable.id, referrer.id));
       }
@@ -192,6 +194,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       referralCode: user.referralCode,
       referredBy: user.referredBy,
       totalReferrals: user.totalReferrals,
+      totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
       createdAt: user.createdAt.toISOString(),
     },
   });
@@ -230,6 +233,7 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
     referralCode: user.referralCode,
     referredBy: user.referredBy,
     totalReferrals: user.totalReferrals,
+    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });

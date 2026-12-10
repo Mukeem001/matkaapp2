@@ -11,6 +11,7 @@ export interface User {
     phone: string;
     walletBalance: number;
     bonusBalance: number;
+    totalReferralEarnings: number;
     isBlocked: boolean;
     createdAt: string;
 }

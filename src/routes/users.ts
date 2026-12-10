@@ -105,6 +105,7 @@ router.get("/users", authMiddleware, async (req, res): Promise<void> => {
       ...u,
       walletBalance: parseFloat(u.walletBalance as string),
       bonusBalance: parseFloat(u.bonusBalance as string),
+      totalReferralEarnings: parseFloat(u.totalReferralEarnings as string),
       createdAt: u.createdAt.toISOString(),
     })),
     total: totalResult?.count ?? 0,
@@ -130,6 +131,7 @@ router.get("/users/:id", authMiddleware, async (req, res): Promise<void> => {
     ...user,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),
+    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });
