@@ -10,4 +10,5 @@ export interface SignupRequest {
   name: string;
   phone: string;
   password: string;
+  referralCode?: string;
 }

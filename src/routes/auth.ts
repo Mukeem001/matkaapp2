@@ -1,7 +1,8 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { db, adminsTable, usersTable } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
@@ -82,6 +83,9 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
         phone: user.phone,
         walletBalance: parseFloat(user.walletBalance as string),
         isBlocked: user.isBlocked,
+        referralCode: user.referralCode,
+        referredBy: user.referredBy,
+        totalReferrals: user.totalReferrals,
         createdAt: user.createdAt.toISOString(),
       },
     });
@@ -95,9 +99,12 @@ const SignupBody = z.object({
   name: z.string().min(1),
   phone: z.string().min(4),
   password: z.string().min(6),
+  referralCode: z.string().trim().max(64).optional(),
 });
 
-router.post("/auth/signup", async (req, res): Promise<void> => {
+class InvalidReferralCodeError extends Error {}
+
+async function registerUser(req: Request, res: Response): Promise<void> {
   const parsed = SignupBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request" });
@@ -105,6 +112,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
   }
 
   const { name, phone, password } = parsed.data;
+  const referralCode = parsed.data.referralCode?.trim().toUpperCase() || undefined;
 
   const [existing] = await db.select().from(usersTable).where(eq(usersTable.phone, phone));
   if (existing) {
@@ -113,15 +121,50 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
-  const result = await db.insert(usersTable)
-    .values({
-      name,
-      email: `user_${phone}@matka.local`,
-      phone,
-      password: hashedPassword,
-    })
-    .returning();
-  const user = result[0];
+  let user: typeof usersTable.$inferSelect | undefined;
+  try {
+    user = await db.transaction(async (tx) => {
+      let referrer: typeof usersTable.$inferSelect | undefined;
+      if (referralCode) {
+        [referrer] = await tx.select()
+          .from(usersTable)
+          .where(eq(usersTable.referralCode, referralCode))
+          .limit(1);
+        if (!referrer) {
+          throw new InvalidReferralCodeError("Invalid referral code");
+        }
+      }
+
+      const [createdUser] = await tx.insert(usersTable)
+        .values({
+          name,
+          email: `user_${phone}@matka.local`,
+          phone,
+          password: hashedPassword,
+          referralCode: `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`,
+          referredBy: referrer?.referralCode ?? null,
+        })
+        .returning();
+
+      if (!createdUser) {
+        throw new Error("Failed to create user");
+      }
+
+      if (referrer) {
+        await tx.update(usersTable)
+          .set({ totalReferrals: sql`${usersTable.totalReferrals} + 1` })
+          .where(eq(usersTable.id, referrer.id));
+      }
+
+      return createdUser;
+    });
+  } catch (error) {
+    if (error instanceof InvalidReferralCodeError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
 
   if (!user) {
     res.status(500).json({ error: "Failed to create user" });
@@ -137,10 +180,16 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
       phone: user.phone,
       walletBalance: parseFloat(user.walletBalance as string),
       isBlocked: user.isBlocked,
+      referralCode: user.referralCode,
+      referredBy: user.referredBy,
+      totalReferrals: user.totalReferrals,
       createdAt: user.createdAt.toISOString(),
     },
   });
-});
+}
+
+router.post("/auth/signup", registerUser);
+router.post("/user/register", registerUser);
 
 router.get("/auth/me", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const [admin] = await db.select().from(adminsTable).where(eq(adminsTable.id, req.adminId!));
@@ -168,6 +217,9 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     isBlocked: user.isBlocked,
+    referralCode: user.referralCode,
+    referredBy: user.referredBy,
+    totalReferrals: user.totalReferrals,
     createdAt: user.createdAt.toISOString(),
   });
 });

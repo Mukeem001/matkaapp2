@@ -103,6 +103,9 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     isBlocked: user.isBlocked,
+    referralCode: user.referralCode,
+    referredBy: user.referredBy,
+    totalReferrals: user.totalReferrals,
     createdAt: user.createdAt.toISOString(),
   });
 });

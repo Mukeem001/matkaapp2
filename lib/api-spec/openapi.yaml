@@ -103,6 +103,37 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /user/register:
+    post:
+      operationId: registerUser
+      tags: [auth]
+      summary: Register a new user with an optional referral code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupResponse"
+        "400":
+          description: Invalid request or referral code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Phone already in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/me:
     get:
       operationId: getAdminMe
@@ -924,6 +955,8 @@ components:
           type: string
         password:
           type: string
+        referralCode:
+          type: string
       required:
         - name
         - phone
@@ -1007,6 +1040,13 @@ components:
           type: number
         isBlocked:
           type: boolean
+        referralCode:
+          type: string
+        referredBy:
+          type: string
+          nullable: true
+        totalReferrals:
+          type: integer
         createdAt:
           type: string
       required:

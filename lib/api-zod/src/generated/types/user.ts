@@ -13,4 +13,7 @@ export interface User {
   walletBalance: number;
   isBlocked: boolean;
   createdAt: string;
+  referralCode?: string;
+  referredBy?: string | null;
+  totalReferrals?: number;
 }

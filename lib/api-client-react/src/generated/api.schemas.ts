@@ -39,6 +39,7 @@ export interface SignupRequest {
   name: string;
   phone: string;
   password: string;
+  referralCode?: string;
 }
 
 export interface User {
@@ -48,6 +49,9 @@ export interface User {
   walletBalance: number;
   isBlocked: boolean;
   createdAt: string;
+  referralCode?: string;
+  referredBy?: string | null;
+  totalReferrals?: number;
 }
 
 export interface SignupResponse {
