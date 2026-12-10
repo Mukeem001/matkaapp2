@@ -159,7 +159,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         await tx.update(usersTable)
           .set({
             totalReferrals: sql`${usersTable.totalReferrals} + 1`,
-            bonusBalance: sql`${usersTable.bonusBalance} + ${referralBonusAmount.toFixed(2)}`,
+            walletBalance: sql`${usersTable.walletBalance} + ${referralBonusAmount.toFixed(2)}`,
           })
           .where(eq(usersTable.id, referrer.id));
       }

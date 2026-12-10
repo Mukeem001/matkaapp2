@@ -81,7 +81,7 @@ export default function ReferralSettings() {
             <div>
               <CardTitle>Referral Bonus</CardTitle>
               <CardDescription>
-                Set the bonus credited to the referrer after a successful signup.
+                Set the reward credited to the referrer's main wallet after a successful signup.
               </CardDescription>
             </div>
           </div>
@@ -89,7 +89,7 @@ export default function ReferralSettings() {
         <CardContent>
           <form onSubmit={saveSettings} className="max-w-md space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="referral-bonus-amount">Bonus amount (₹)</Label>
+              <Label htmlFor="referral-bonus-amount">Referral reward (₹)</Label>
               <Input
                 id="referral-bonus-amount"
                 type="number"
@@ -101,7 +101,7 @@ export default function ReferralSettings() {
                 required
               />
               <p className="text-sm text-muted-foreground">
-                Set to 0 to disable the referral bonus. Bonus and any winnings from it stay non-withdrawable.
+                Set to 0 to disable the referral reward. Referral rewards are added to the main wallet.
               </p>
             </div>
             <Button type="submit" disabled={isLoading || isSaving}>

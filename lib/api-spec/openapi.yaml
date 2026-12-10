@@ -893,7 +893,7 @@ paths:
     get:
       operationId: getReferralBonusSettings
       tags: [settings]
-      summary: Get the referral bonus amount
+      summary: Get the referral reward amount
       security:
         - bearerAuth: []
       responses:
@@ -906,7 +906,7 @@ paths:
     put:
       operationId: updateReferralBonusSettings
       tags: [settings]
-      summary: Update the referral bonus amount
+      summary: Update the referral reward amount
       security:
         - bearerAuth: []
       requestBody:
@@ -1100,6 +1100,7 @@ components:
         referralBonusAmount:
           type: number
           minimum: 0
+          description: Amount credited to the referrer's main wallet after a successful referred signup.
       required:
         - referralBonusAmount
 
