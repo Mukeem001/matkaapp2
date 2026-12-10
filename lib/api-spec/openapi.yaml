@@ -34,6 +34,80 @@ tags:
   - name: scraper
     description: Auto result scraper system
 paths:
+  /auth/email-otp/send:
+    post:
+      operationId: sendEmailOtp
+      tags: [auth]
+      summary: Send an email verification code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailOtpRequest"
+      responses:
+        "200":
+          description: Verification code sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailOtpResponse"
+        "400":
+          description: Invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email is already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: OTP rate limit reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Email provider is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/email-otp/resend:
+    post:
+      operationId: resendEmailOtp
+      tags: [auth]
+      summary: Resend an email verification code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailOtpRequest"
+      responses:
+        "200":
+          description: Verification code sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailOtpResponse"
+        "400":
+          description: Invalid email or no previous code request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: OTP rate limit reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /healthz:
     get:
       operationId: healthCheck
@@ -72,6 +146,37 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/user/login:
+    post:
+      operationId: userLogin
+      tags: [auth]
+      summary: User login with email or legacy phone number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserLoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserLoginResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/signup:
     post:
       operationId: userSignup
@@ -97,7 +202,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: Phone already in use
+          description: Email or phone already in use
           content:
             application/json:
               schema:
@@ -128,7 +233,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: Phone already in use
+          description: Email or phone already in use
           content:
             application/json:
               schema:
@@ -944,6 +1049,8 @@ components:
       properties:
         error:
           type: string
+        retryAfterSeconds:
+          type: integer
       required:
         - error
 
@@ -969,6 +1076,56 @@ components:
         - email
         - password
 
+    UserLoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        password:
+          type: string
+      required:
+        - password
+      oneOf:
+        - required: [email]
+        - required: [phone]
+
+    UserLoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
+      required:
+        - token
+        - user
+
+    EmailOtpRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+        - email
+
+    EmailOtpResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        expiresInSeconds:
+          type: integer
+        resendAfterSeconds:
+          type: integer
+      required:
+        - message
+        - expiresInSeconds
+        - resendAfterSeconds
+
     LoginResponse:
       type: object
       properties:
@@ -985,16 +1142,24 @@ components:
       properties:
         name:
           type: string
+        email:
+          type: string
+          format: email
         phone:
           type: string
+          nullable: true
         password:
           type: string
+        otp:
+          type: string
+          pattern: "^[0-9]{6}$"
         referralCode:
           type: string
       required:
         - name
-        - phone
+        - email
         - password
+        - otp
 
     SignupResponse:
       type: object
@@ -1068,8 +1233,13 @@ components:
           type: integer
         name:
           type: string
+        email:
+          type: string
+          format: email
+          nullable: true
         phone:
           type: string
+          nullable: true
         walletBalance:
           type: number
         bonusBalance:
@@ -1091,6 +1261,7 @@ components:
       required:
         - id
         - name
+        - email
         - phone
         - walletBalance
         - bonusBalance

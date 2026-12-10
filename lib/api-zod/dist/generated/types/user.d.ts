@@ -8,11 +8,15 @@
 export interface User {
     id: number;
     name: string;
-    phone: string;
+    email: string | null;
+    phone: string | null;
     walletBalance: number;
     bonusBalance: number;
     totalReferralEarnings: number;
     isBlocked: boolean;
     createdAt: string;
+    referralCode?: string;
+    referredBy?: string | null;
+    totalReferrals?: number;
 }
 //# sourceMappingURL=user.d.ts.map

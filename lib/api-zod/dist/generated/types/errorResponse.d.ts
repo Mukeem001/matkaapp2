@@ -7,5 +7,6 @@
  */
 export interface ErrorResponse {
     error: string;
+    retryAfterSeconds?: number;
 }
 //# sourceMappingURL=errorResponse.d.ts.map

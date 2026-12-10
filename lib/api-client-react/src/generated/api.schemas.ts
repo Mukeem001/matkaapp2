@@ -11,6 +11,7 @@ export interface HealthStatus {
 
 export interface ErrorResponse {
   error: string;
+  retryAfterSeconds?: number;
 }
 
 export interface SuccessResponse {
@@ -35,17 +36,41 @@ export interface LoginResponse {
   admin: Admin;
 }
 
+export interface EmailOtpRequest {
+  email: string;
+}
+
+export interface EmailOtpResponse {
+  message: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+}
+
+export interface UserLoginRequest {
+  email?: string;
+  phone?: string;
+  password: string;
+}
+
+export interface UserLoginResponse {
+  token: string;
+  user: User;
+}
+
 export interface SignupRequest {
   name: string;
-  phone: string;
+  email: string;
+  phone?: string | null;
   password: string;
+  otp: string;
   referralCode?: string;
 }
 
 export interface User {
   id: number;
   name: string;
-  phone: string;
+  email: string | null;
+  phone: string | null;
   walletBalance: number;
   bonusBalance: number;
   isBlocked: boolean;

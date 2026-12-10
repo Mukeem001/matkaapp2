@@ -8,7 +8,9 @@
 
 export interface SignupRequest {
   name: string;
-  phone: string;
+  email: string;
+  phone?: string | null;
   password: string;
+  otp: string;
   referralCode?: string;
 }

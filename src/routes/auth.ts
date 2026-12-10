@@ -1,9 +1,9 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { db, adminsTable, settingsTable, usersTable } from "@workspace/db";
+import { db, adminsTable, emailOtpsTable, settingsTable, usersTable } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 
@@ -48,8 +48,11 @@ router.post("/auth/login", async (req, res): Promise<void> => {
 });
 
 const UserLoginBody = z.object({
-  phone: z.string().min(1),
+  email: z.string().trim().email().transform((email) => email.toLowerCase()).optional(),
+  phone: z.string().trim().min(1).optional(),
   password: z.string().min(1),
+}).refine((body) => Boolean(body.email) !== Boolean(body.phone), {
+  message: "Provide either email or phone",
 });
 
 router.post("/auth/user/login", async (req, res): Promise<void> => {
@@ -60,17 +63,19 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
       return;
     }
 
-    const { phone, password } = parsed.data;
-    const [user] = await db.select().from(usersTable).where(eq(usersTable.phone, phone));
+    const { email, phone, password } = parsed.data;
+    const [user] = await db.select().from(usersTable).where(
+      email ? eq(usersTable.email, email) : eq(usersTable.phone, phone!),
+    );
 
     if (!user || user.isBlocked) {
-      res.status(401).json({ error: "Invalid phone or password" });
+      res.status(401).json({ error: "Invalid email/phone or password" });
       return;
     }
 
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) {
-      res.status(401).json({ error: "Invalid phone or password" });
+      res.status(401).json({ error: "Invalid email/phone or password" });
       return;
     }
 
@@ -80,6 +85,7 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
       user: {
         id: user.id,
         name: user.name,
+        email: user.email,
         phone: user.phone,
         walletBalance: parseFloat(user.walletBalance as string),
         bonusBalance: parseFloat(user.bonusBalance as string),
@@ -97,10 +103,142 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
   }
 });
 
+const EmailOtpRequestBody = z.object({
+  email: z.string().trim().email().transform((email) => email.toLowerCase()),
+});
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_SEND_WINDOW_MS = 60 * 60 * 1000;
+const OTP_MAX_SENDS_PER_WINDOW = 5;
+const OTP_MAX_ATTEMPTS = 5;
+
+async function sendEmailOtp(req: Request, res: Response, requireExistingOtp = false): Promise<void> {
+  const parsed = EmailOtpRequestBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid email is required" });
+    return;
+  }
+
+  const { email } = parsed.data;
+  const [existingUser] = await db.select({ id: usersTable.id })
+    .from(usersTable)
+    .where(eq(usersTable.email, email));
+  if (existingUser) {
+    res.status(409).json({ error: "Email is already registered" });
+    return;
+  }
+
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL;
+  if (!apiKey || !from) {
+    res.status(503).json({ error: "Email verification is not configured" });
+    return;
+  }
+
+  const otp = randomInt(100000, 1000000).toString();
+  const otpHash = await bcrypt.hash(otp, 10);
+  const reservation = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
+    const [existingOtp] = await tx.select().from(emailOtpsTable)
+      .where(eq(emailOtpsTable.email, email))
+      .for("update");
+    const now = new Date();
+
+    if (requireExistingOtp && !existingOtp) {
+      return { allowed: false as const, status: 400, error: "Request an OTP before resending" };
+    }
+
+    if (existingOtp && now.getTime() - existingOtp.lastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.ceil(
+        (OTP_RESEND_COOLDOWN_MS - (now.getTime() - existingOtp.lastSentAt.getTime())) / 1000,
+      );
+      return { allowed: false as const, status: 429, error: "Please wait before requesting another OTP", retryAfterSeconds };
+    }
+
+    const withinWindow = existingOtp
+      && now.getTime() - existingOtp.sendWindowStartedAt.getTime() < OTP_SEND_WINDOW_MS;
+    if (withinWindow && existingOtp.sendCount >= OTP_MAX_SENDS_PER_WINDOW) {
+      const retryAfterSeconds = Math.ceil(
+        (OTP_SEND_WINDOW_MS - (now.getTime() - existingOtp.sendWindowStartedAt.getTime())) / 1000,
+      );
+      return { allowed: false as const, status: 429, error: "OTP send limit reached", retryAfterSeconds };
+    }
+
+    const sendWindowStartedAt = withinWindow ? existingOtp.sendWindowStartedAt : now;
+    const sendCount = withinWindow ? existingOtp.sendCount + 1 : 1;
+    const values = {
+      otpHash,
+      expiresAt: new Date(now.getTime() + OTP_EXPIRY_MS),
+      attempts: 0,
+      lastSentAt: now,
+      sendWindowStartedAt,
+      sendCount,
+    };
+
+    if (existingOtp) {
+      await tx.update(emailOtpsTable).set(values).where(eq(emailOtpsTable.email, email));
+    } else {
+      await tx.insert(emailOtpsTable).values({ email, ...values });
+    }
+
+    return { allowed: true as const };
+  });
+
+  if (!reservation.allowed) {
+    res.status(reservation.status).json({
+      error: reservation.error,
+      ...(reservation.retryAfterSeconds ? { retryAfterSeconds: reservation.retryAfterSeconds } : {}),
+    });
+    return;
+  }
+
+  try {
+    const delivery = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: "Your Kalyan verification code",
+        text: `Your verification code is ${otp}. It expires in 10 minutes. Do not share this code.`,
+        html: `<p>Your Kalyan verification code is <strong>${otp}</strong>.</p><p>It expires in 10 minutes. Do not share this code.</p>`,
+      }),
+    });
+
+    if (!delivery.ok) {
+      console.error(`[Email OTP] Resend API returned HTTP ${delivery.status}`);
+      res.status(502).json({ error: "Could not send verification email" });
+      return;
+    }
+  } catch (error) {
+    console.error("[Email OTP] Email delivery failed:", error);
+    res.status(502).json({ error: "Could not send verification email" });
+    return;
+  }
+
+  res.json({
+    message: "Verification code sent",
+    expiresInSeconds: OTP_EXPIRY_MS / 1000,
+    resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+  });
+}
+
+router.post("/auth/email-otp/send", (req, res) => sendEmailOtp(req, res));
+router.post("/auth/email-otp/resend", (req, res) => sendEmailOtp(req, res, true));
+
 const SignupBody = z.object({
-  name: z.string().min(1),
-  phone: z.string().min(4),
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email().transform((email) => email.toLowerCase()),
+  phone: z.preprocess(
+    (phone) => phone === null || (typeof phone === "string" && phone.trim() === "") ? undefined : phone,
+    z.string().trim().min(4).max(32).optional(),
+  ),
   password: z.string().min(6),
+  otp: z.string().regex(/^\d{6}$/),
   referralCode: z.string().trim().max(64).optional(),
 });
 
@@ -113,19 +251,71 @@ async function registerUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { name, phone, password } = parsed.data;
+  const { name, email, phone, password, otp } = parsed.data;
   const referralCode = parsed.data.referralCode?.trim().toUpperCase() || undefined;
 
-  const [existing] = await db.select().from(usersTable).where(eq(usersTable.phone, phone));
-  if (existing) {
-    res.status(409).json({ error: "Phone already in use" });
+  const [existingEmail] = await db.select({ id: usersTable.id })
+    .from(usersTable)
+    .where(eq(usersTable.email, email));
+  if (existingEmail) {
+    res.status(409).json({ error: "Email is already registered" });
     return;
   }
 
-  const hashedPassword = await bcrypt.hash(password, 10);
-  let user: typeof usersTable.$inferSelect | undefined;
+  if (phone) {
+    const [existingPhone] = await db.select({ id: usersTable.id })
+      .from(usersTable)
+      .where(eq(usersTable.phone, phone));
+    if (existingPhone) {
+      res.status(409).json({ error: "Phone is already in use" });
+      return;
+    }
+  }
+
   try {
-    user = await db.transaction(async (tx) => {
+    const registration = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
+      const [emailOtp] = await tx.select().from(emailOtpsTable)
+        .where(eq(emailOtpsTable.email, email))
+        .for("update");
+      if (!emailOtp) {
+        return { error: "Request an email verification code first" as const, status: 400 };
+      }
+      if (emailOtp.expiresAt.getTime() <= Date.now()) {
+        return { error: "Verification code expired; request a new one" as const, status: 400 };
+      }
+      if (emailOtp.attempts >= OTP_MAX_ATTEMPTS) {
+        return { error: "Too many incorrect codes; request a new one" as const, status: 429 };
+      }
+      if (!(await bcrypt.compare(otp, emailOtp.otpHash))) {
+        const nextAttempts = emailOtp.attempts + 1;
+        await tx.update(emailOtpsTable)
+          .set({ attempts: sql`${emailOtpsTable.attempts} + 1` })
+          .where(eq(emailOtpsTable.email, email));
+        return {
+          error: nextAttempts >= OTP_MAX_ATTEMPTS
+            ? "Too many incorrect codes; request a new one"
+            : "Invalid verification code",
+          status: nextAttempts >= OTP_MAX_ATTEMPTS ? 429 : 400,
+        } as const;
+      }
+
+      const [registeredEmail] = await tx.select({ id: usersTable.id })
+        .from(usersTable)
+        .where(eq(usersTable.email, email));
+      if (registeredEmail) {
+        return { error: "Email is already registered" as const, status: 409 };
+      }
+
+      if (phone) {
+        const [registeredPhone] = await tx.select({ id: usersTable.id })
+          .from(usersTable)
+          .where(eq(usersTable.phone, phone));
+        if (registeredPhone) {
+          return { error: "Phone is already in use" as const, status: 409 };
+        }
+      }
+
       let referrer: typeof usersTable.$inferSelect | undefined;
       if (referralCode) {
         [referrer] = await tx.select()
@@ -137,11 +327,12 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         }
       }
 
+      const hashedPassword = await bcrypt.hash(password, 10);
       const [createdUser] = await tx.insert(usersTable)
         .values({
           name,
-          email: `user_${phone}@matka.local`,
-          phone,
+          email,
+          phone: phone ?? null,
           password: hashedPassword,
           referralCode: `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`,
           referredBy: referrer?.referralCode ?? null,
@@ -151,6 +342,8 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       if (!createdUser) {
         throw new Error("Failed to create user");
       }
+
+      await tx.delete(emailOtpsTable).where(eq(emailOtpsTable.email, email));
 
       if (referrer) {
         const [settings] = await tx.select({ referralBonusAmount: settingsTable.referralBonusAmount })
@@ -166,38 +359,49 @@ async function registerUser(req: Request, res: Response): Promise<void> {
           .where(eq(usersTable.id, referrer.id));
       }
 
-      return createdUser;
+      return { user: createdUser } as const;
+    });
+
+    if ("error" in registration) {
+      res.status(registration.status).json({ error: registration.error });
+      return;
+    }
+
+    const user = registration.user;
+    if (!user) {
+      res.status(500).json({ error: "Failed to create user" });
+      return;
+    }
+
+    const token = signUserToken(user.id);
+    res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        walletBalance: parseFloat(user.walletBalance as string),
+        bonusBalance: parseFloat(user.bonusBalance as string),
+        isBlocked: user.isBlocked,
+        referralCode: user.referralCode,
+        referredBy: user.referredBy,
+        totalReferrals: user.totalReferrals,
+        totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
+        createdAt: user.createdAt.toISOString(),
+      },
     });
   } catch (error) {
     if (error instanceof InvalidReferralCodeError) {
       res.status(400).json({ error: error.message });
       return;
     }
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      res.status(409).json({ error: "Email or phone is already registered" });
+      return;
+    }
     throw error;
   }
-
-  if (!user) {
-    res.status(500).json({ error: "Failed to create user" });
-    return;
-  }
-
-  const token = signUserToken(user.id);
-  res.status(201).json({
-    token,
-    user: {
-      id: user.id,
-      name: user.name,
-      phone: user.phone,
-      walletBalance: parseFloat(user.walletBalance as string),
-      bonusBalance: parseFloat(user.bonusBalance as string),
-      isBlocked: user.isBlocked,
-      referralCode: user.referralCode,
-      referredBy: user.referredBy,
-      totalReferrals: user.totalReferrals,
-      totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
-      createdAt: user.createdAt.toISOString(),
-    },
-  });
 }
 
 router.post("/auth/signup", registerUser);
@@ -226,6 +430,7 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
   res.json({
     id: user.id,
     name: user.name,
+    email: user.email,
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),

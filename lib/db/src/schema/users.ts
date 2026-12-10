@@ -7,7 +7,7 @@ export const usersTable = pgTable("users", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").unique(),
-  phone: text("phone").notNull(),
+  phone: text("phone"),
   password: text("password").notNull(),
   walletBalance: numeric("wallet_balance", { precision: 12, scale: 2 }).notNull().default("0"),
   bonusBalance: numeric("bonus_balance", { precision: 12, scale: 2 }).notNull().default("0"),
