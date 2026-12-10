@@ -177,6 +177,62 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/forgot-password/send-otp:
+    post:
+      operationId: sendPasswordResetOtp
+      tags: [auth]
+      summary: Send a password reset OTP to the account email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetEmailRequest"
+      responses:
+        "200":
+          description: A generic response that does not reveal whether the account exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Email delivery is not configured or unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/forgot-password/reset:
+    post:
+      operationId: resetPasswordWithOtp
+      tags: [auth]
+      summary: Reset a password using the email OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetRequest"
+      responses:
+        "200":
+          description: Password reset successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid request or expired/incorrect OTP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/signup:
     post:
       operationId: userSignup
@@ -1125,6 +1181,33 @@ components:
         - message
         - expiresInSeconds
         - resendAfterSeconds
+
+    PasswordResetEmailRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+        - email
+
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        otp:
+          type: string
+          pattern: "^\\d{6}$"
+        newPassword:
+          type: string
+          minLength: 6
+          maxLength: 128
+      required:
+        - email
+        - otp
+        - newPassword
 
     LoginResponse:
       type: object

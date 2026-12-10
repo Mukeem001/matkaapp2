@@ -2,12 +2,206 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { randomBytes, randomInt } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { db, adminsTable, emailOtpsTable, settingsTable, usersTable } from "@workspace/db";
+import { and, eq, sql } from "drizzle-orm";
+import { db, adminsTable, emailOtpsTable, passwordResetOtpsTable, settingsTable, usersTable } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 
 const router: IRouter = Router();
+
+const PasswordResetEmailBody = z.object({
+  email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
+});
+
+const PasswordResetBody = z.object({
+  email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
+  otp: z.string().regex(/^\d{6}$/),
+  newPassword: z.string().min(6).max(128),
+});
+
+const passwordResetRequestMessage = "If an account exists for this email, password reset instructions have been sent";
+const passwordResetOtpExpiryMs = 10 * 60 * 1000;
+const passwordResetResendCooldownMs = 60 * 1000;
+const passwordResetSendWindowMs = 60 * 60 * 1000;
+const passwordResetMaxSendsPerWindow = 5;
+const passwordResetMaxAttempts = 5;
+
+async function sendPasswordResetEmail(email: string, otp: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL;
+  if (!apiKey || !from) {
+    return false;
+  }
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: "Reset your password",
+        text: `Your password reset code is ${otp}. It expires in 10 minutes. If you did not request this, ignore this email.`,
+        html: `<p>Your password reset code is <strong>${otp}</strong>.</p><p>It expires in 10 minutes. If you did not request this, ignore this email.</p>`,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!response.ok) {
+      console.error(`[Password reset] Resend request failed with status ${response.status}`);
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error("[Password reset] Email provider request failed", error instanceof Error ? error.message : "Unknown error");
+    return false;
+  }
+}
+
+router.post("/auth/forgot-password/send-otp", async (req, res): Promise<void> => {
+  const parsed = PasswordResetEmailBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Valid email is required" });
+    return;
+  }
+
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+    res.status(503).json({ error: "Password reset email is not configured" });
+    return;
+  }
+
+  const email = parsed.data.email;
+  const [user] = await db.select({ id: usersTable.id })
+    .from(usersTable)
+    .where(sql`lower(${usersTable.email}) = ${email}`)
+    .limit(1);
+
+  if (!user) {
+    res.json({ success: true, message: passwordResetRequestMessage });
+    return;
+  }
+
+  const otp = String(randomInt(100000, 1_000_000));
+  const otpHash = await bcrypt.hash(otp, 10);
+  const now = new Date();
+
+  const canSend = await db.transaction(async (tx) => {
+    const [inserted] = await tx.insert(passwordResetOtpsTable)
+      .values({
+        email,
+        otpHash,
+        expiresAt: new Date(now.getTime() + passwordResetOtpExpiryMs),
+        attempts: 0,
+        lastSentAt: now,
+        sendWindowStartedAt: now,
+        sendsInWindow: 1,
+      })
+      .onConflictDoNothing({ target: passwordResetOtpsTable.email })
+      .returning({ id: passwordResetOtpsTable.id });
+
+    if (inserted) {
+      return true;
+    }
+
+    const [existing] = await tx.select()
+      .from(passwordResetOtpsTable)
+      .where(eq(passwordResetOtpsTable.email, email))
+      .for("update");
+
+    if (!existing || now.getTime() - existing.lastSentAt.getTime() < passwordResetResendCooldownMs) {
+      return false;
+    }
+
+    const withinWindow = now.getTime() - existing.sendWindowStartedAt.getTime() < passwordResetSendWindowMs;
+    if (withinWindow && existing.sendsInWindow >= passwordResetMaxSendsPerWindow) {
+      return false;
+    }
+
+    await tx.update(passwordResetOtpsTable)
+      .set({
+        otpHash,
+        expiresAt: new Date(now.getTime() + passwordResetOtpExpiryMs),
+        attempts: 0,
+        lastSentAt: now,
+        sendWindowStartedAt: withinWindow ? existing.sendWindowStartedAt : now,
+        sendsInWindow: withinWindow ? existing.sendsInWindow + 1 : 1,
+      })
+      .where(eq(passwordResetOtpsTable.email, email));
+
+    return true;
+  });
+
+  if (!canSend) {
+    res.json({ success: true, message: passwordResetRequestMessage });
+    return;
+  }
+
+  if (!await sendPasswordResetEmail(email, otp)) {
+    await db.delete(passwordResetOtpsTable)
+      .where(and(
+        eq(passwordResetOtpsTable.email, email),
+        eq(passwordResetOtpsTable.otpHash, otpHash),
+      ));
+    res.status(503).json({ error: "Unable to send password reset email" });
+    return;
+  }
+
+  res.json({ success: true, message: passwordResetRequestMessage });
+});
+
+router.post("/auth/forgot-password/reset", async (req, res): Promise<void> => {
+  const parsed = PasswordResetBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Valid email, six-digit OTP, and password are required" });
+    return;
+  }
+
+  const { email, otp, newPassword } = parsed.data;
+  const reset = await db.transaction(async (tx) => {
+    const [record] = await tx.select()
+      .from(passwordResetOtpsTable)
+      .where(eq(passwordResetOtpsTable.email, email))
+      .for("update");
+
+    if (!record) {
+      return false;
+    }
+
+    if (record.expiresAt.getTime() <= Date.now() || record.attempts >= passwordResetMaxAttempts) {
+      await tx.delete(passwordResetOtpsTable)
+        .where(eq(passwordResetOtpsTable.email, email));
+      return false;
+    }
+
+    if (!await bcrypt.compare(otp, record.otpHash)) {
+      await tx.update(passwordResetOtpsTable)
+        .set({ attempts: sql`${passwordResetOtpsTable.attempts} + 1` })
+        .where(eq(passwordResetOtpsTable.email, email));
+      return false;
+    }
+
+    const [updatedUser] = await tx.update(usersTable)
+      .set({ password: await bcrypt.hash(newPassword, 10) })
+      .where(sql`lower(${usersTable.email}) = ${email}`)
+      .returning({ id: usersTable.id });
+
+    await tx.delete(passwordResetOtpsTable)
+      .where(eq(passwordResetOtpsTable.email, email));
+
+    return Boolean(updatedUser);
+  });
+
+  if (!reset) {
+    res.status(400).json({ error: "Invalid or expired reset code" });
+    return;
+  }
+
+  res.json({ success: true, message: "Password reset successfully" });
+});
 
 router.post("/auth/login", async (req, res): Promise<void> => {
   try {

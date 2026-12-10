@@ -1,6 +1,7 @@
 export { adminsTable } from "./admins";
 export { usersTable } from "./users";
 export { emailOtpsTable } from "./email-otps";
+export { passwordResetOtpsTable } from "./password-reset-otps";
 export { marketsTable } from "./markets";
 export { markets2Table } from "./markets2";
 export { resultsTable } from "./results";
