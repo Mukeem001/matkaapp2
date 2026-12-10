@@ -14,7 +14,7 @@ export const usersTable = pgTable("users", {
   isBlocked: boolean("is_blocked").notNull().default(false),
   referralCode: text("referral_code")
     .notNull()
-    .default(sql`'KALYAN' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 12))`),
+    .default(sql`translate(substr(md5(random()::text || clock_timestamp()::text), 1, 8), '0123456789abcdef', 'ABCDEFGHIJKLMNOP')`),
   referredBy: text("referred_by"),
   totalReferrals: integer("total_referrals").notNull().default(0),
   totalReferralEarnings: numeric("total_referral_earnings", { precision: 12, scale: 2 }).notNull().default("0"),

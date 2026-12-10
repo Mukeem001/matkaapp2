@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { randomBytes, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db, adminsTable, emailOtpsTable, passwordResetOtpsTable, settingsTable, usersTable } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
@@ -436,6 +436,10 @@ const SignupBody = z.object({
   referralCode: z.string().trim().max(64).optional(),
 });
 
+function generateReferralCode(): string {
+  return Array.from({ length: 8 }, () => String.fromCharCode(65 + randomInt(26))).join("");
+}
+
 class InvalidReferralCodeError extends Error {}
 
 async function registerUser(req: Request, res: Response): Promise<void> {
@@ -521,6 +525,23 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         }
       }
 
+      let generatedReferralCode: string | undefined;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = generateReferralCode();
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${candidate}))`);
+        const [existingCode] = await tx.select({ id: usersTable.id })
+          .from(usersTable)
+          .where(eq(usersTable.referralCode, candidate))
+          .limit(1);
+        if (!existingCode) {
+          generatedReferralCode = candidate;
+          break;
+        }
+      }
+      if (!generatedReferralCode) {
+        throw new Error("Unable to generate a unique referral code");
+      }
+
       const hashedPassword = await bcrypt.hash(password, 10);
       const [createdUser] = await tx.insert(usersTable)
         .values({
@@ -528,7 +549,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
           email,
           phone: phone ?? null,
           password: hashedPassword,
-          referralCode: `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`,
+          referralCode: generatedReferralCode,
           referredBy: referrer?.referralCode ?? null,
         })
         .returning();

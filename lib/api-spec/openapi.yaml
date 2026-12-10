@@ -1331,6 +1331,9 @@ components:
           type: boolean
         referralCode:
           type: string
+          minLength: 8
+          maxLength: 8
+          pattern: "^[A-Z]{8}$"
         referredBy:
           type: string
           nullable: true
