@@ -1,0 +1,116 @@
+import { useEffect, useState } from "react";
+import { Gift, Loader2 } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
+
+const API_BASE_URL = import.meta.env.DEV ? "" : (import.meta.env.VITE_API_URL || "http://localhost:3000");
+
+export default function ReferralSettings() {
+  const [referralBonusAmount, setReferralBonusAmount] = useState("0");
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    const loadSettings = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch(`${API_BASE_URL}/api/settings/referral-bonus`, {
+          headers: { Authorization: token ? `Bearer ${token}` : "" },
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        setReferralBonusAmount(String(result.referralBonusAmount ?? 0));
+      } catch (error) {
+        toast({
+          title: "Could not load referral settings",
+          description: error instanceof Error ? error.message : "Unexpected error",
+          variant: "destructive",
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    void loadSettings();
+  }, [toast]);
+
+  const saveSettings = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const amount = Number(referralBonusAmount);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) {
+      toast({ title: "Enter a valid non-negative bonus amount", variant: "destructive" });
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(`${API_BASE_URL}/api/settings/referral-bonus`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: token ? `Bearer ${token}` : "",
+        },
+        body: JSON.stringify({ referralBonusAmount: amount }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      setReferralBonusAmount(String(result.referralBonusAmount));
+      toast({ title: "Referral settings saved" });
+    } catch (error) {
+      toast({
+        title: "Could not save referral settings",
+        description: error instanceof Error ? error.message : "Unexpected error",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-3">
+            <Gift className="h-5 w-5 text-primary" />
+            <div>
+              <CardTitle>Referral Bonus</CardTitle>
+              <CardDescription>
+                Set the bonus credited to the referrer after a successful signup.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={saveSettings} className="max-w-md space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="referral-bonus-amount">Bonus amount (₹)</Label>
+              <Input
+                id="referral-bonus-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={referralBonusAmount}
+                onChange={(event) => setReferralBonusAmount(event.target.value)}
+                disabled={isLoading || isSaving}
+                required
+              />
+              <p className="text-sm text-muted-foreground">
+                Set to 0 to disable the referral bonus. Bonus and any winnings from it stay non-withdrawable.
+              </p>
+            </div>
+            <Button type="submit" disabled={isLoading || isSaving}>
+              {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save referral settings
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

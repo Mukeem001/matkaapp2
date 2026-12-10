@@ -10,6 +10,7 @@ export const usersTable = pgTable("users", {
   phone: text("phone").notNull(),
   password: text("password").notNull(),
   walletBalance: numeric("wallet_balance", { precision: 12, scale: 2 }).notNull().default("0"),
+  bonusBalance: numeric("bonus_balance", { precision: 12, scale: 2 }).notNull().default("0"),
   isBlocked: boolean("is_blocked").notNull().default(false),
   referralCode: text("referral_code")
     .notNull()

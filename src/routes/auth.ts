@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { db, adminsTable, usersTable } from "@workspace/db";
+import { db, adminsTable, settingsTable, usersTable } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 
@@ -82,6 +82,7 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
         name: user.name,
         phone: user.phone,
         walletBalance: parseFloat(user.walletBalance as string),
+        bonusBalance: parseFloat(user.bonusBalance as string),
         isBlocked: user.isBlocked,
         referralCode: user.referralCode,
         referredBy: user.referredBy,
@@ -151,8 +152,15 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       }
 
       if (referrer) {
+        const [settings] = await tx.select({ referralBonusAmount: settingsTable.referralBonusAmount })
+          .from(settingsTable)
+          .limit(1);
+        const referralBonusAmount = Number(settings?.referralBonusAmount ?? 0);
         await tx.update(usersTable)
-          .set({ totalReferrals: sql`${usersTable.totalReferrals} + 1` })
+          .set({
+            totalReferrals: sql`${usersTable.totalReferrals} + 1`,
+            bonusBalance: sql`${usersTable.bonusBalance} + ${referralBonusAmount.toFixed(2)}`,
+          })
           .where(eq(usersTable.id, referrer.id));
       }
 
@@ -179,6 +187,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       name: user.name,
       phone: user.phone,
       walletBalance: parseFloat(user.walletBalance as string),
+      bonusBalance: parseFloat(user.bonusBalance as string),
       isBlocked: user.isBlocked,
       referralCode: user.referralCode,
       referredBy: user.referredBy,
@@ -216,6 +225,7 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
     name: user.name,
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
+    bonusBalance: parseFloat(user.bonusBalance as string),
     isBlocked: user.isBlocked,
     referralCode: user.referralCode,
     referredBy: user.referredBy,

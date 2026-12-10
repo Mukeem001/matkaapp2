@@ -1,4 +1,6 @@
 import { Router, type IRouter } from "express";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { db, settingsTable } from "@workspace/db";
 import { UpdateSettingsBody } from "@workspace/api-zod";
 import { authMiddleware } from "../middlewares/auth.js";
@@ -7,6 +9,9 @@ import path from "path";
 import fs from "fs";
 
 const router: IRouter = Router();
+const ReferralBonusBody = z.object({
+  referralBonusAmount: z.number().finite().min(0).max(9999999999.99),
+});
 
 // Setup multer for QR code image upload
 const qrDownloadDir = path.join(process.cwd(), "downloads", "qr-codes");
@@ -87,6 +92,33 @@ router.put("/settings", authMiddleware, async (req, res): Promise<void> => {
     bankIfscCode: updated.bankIfscCode,
     qrCodeUrl: updated.qrCodeUrl,
   });
+});
+
+router.get("/settings/referral-bonus", authMiddleware, async (_req, res): Promise<void> => {
+  let [settings] = await db.select().from(settingsTable).limit(1);
+  if (!settings) {
+    [settings] = await db.insert(settingsTable).values({ appName: "Matka Admin" }).returning();
+  }
+  res.json({ referralBonusAmount: Number(settings.referralBonusAmount) });
+});
+
+router.put("/settings/referral-bonus", authMiddleware, async (req, res): Promise<void> => {
+  const body = ReferralBonusBody.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: "Referral bonus amount must be a non-negative number" });
+    return;
+  }
+
+  let [settings] = await db.select().from(settingsTable).limit(1);
+  if (!settings) {
+    [settings] = await db.insert(settingsTable).values({ appName: "Matka Admin" }).returning();
+  }
+
+  const [updated] = await db.update(settingsTable)
+    .set({ referralBonusAmount: body.data.referralBonusAmount.toFixed(2) })
+    .where(eq(settingsTable.id, settings.id))
+    .returning();
+  res.json({ referralBonusAmount: Number(updated.referralBonusAmount) });
 });
 
 // Upload QR code endpoint

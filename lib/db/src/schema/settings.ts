@@ -1,4 +1,4 @@
-import { pgTable, serial, text } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, numeric } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -15,6 +15,7 @@ export const settingsTable = pgTable("settings", {
   bankAccountNumber: text("bank_account_number"),
   bankIfscCode: text("bank_ifsc_code"),
   qrCodeUrl: text("qr_code_url"),
+  referralBonusAmount: numeric("referral_bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
 });
 
 export const insertSettingsSchema = createInsertSchema(settingsTable).omit({ id: true });

@@ -4,6 +4,55 @@ import { format } from "date-fns";
 import { db, bidsTable, usersTable, gameRatesTable, resultsTable, marketsTable, bids2Table, markets2Table, results2Table } from "@workspace/db";
 import { getTodayDateIST, isMarketClosed } from "./date-utils";
 
+function moneyToCents(value: number | string): number {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error("Wallet amounts must be finite and non-negative");
+  }
+  return Math.round((amount + Number.EPSILON) * 100);
+}
+
+function centsToMoney(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+export function allocateBetFunds(
+  amount: number,
+  walletBalance: number | string,
+  bonusBalance: number | string,
+): { amount: string; walletAmount: string; bonusAmount: string; sufficient: boolean } {
+  const amountCents = moneyToCents(amount);
+  const walletCents = moneyToCents(walletBalance);
+  const bonusCents = moneyToCents(bonusBalance);
+  const bonusUsedCents = Math.min(amountCents, bonusCents);
+  const walletUsedCents = amountCents - bonusUsedCents;
+
+  return {
+    amount: centsToMoney(amountCents),
+    walletAmount: centsToMoney(walletUsedCents),
+    bonusAmount: centsToMoney(bonusUsedCents),
+    sufficient: walletUsedCents <= walletCents,
+  };
+}
+
+export function splitBetPayout(
+  payout: number,
+  stake: number | string,
+  bonusStake: number | string,
+): { walletAmount: string; bonusAmount: string } {
+  const payoutCents = moneyToCents(payout);
+  const stakeCents = moneyToCents(stake);
+  const bonusStakeCents = Math.min(stakeCents, moneyToCents(bonusStake));
+  const bonusPayoutCents = stakeCents === 0
+    ? 0
+    : Math.round((payoutCents * bonusStakeCents) / stakeCents);
+
+  return {
+    walletAmount: centsToMoney(payoutCents - bonusPayoutCents),
+    bonusAmount: centsToMoney(bonusPayoutCents),
+  };
+}
+
 export interface MarketResult {
   openResult?: string;
   closeResult?: string;
@@ -212,6 +261,7 @@ export async function processMarketBids(marketId: number, result: MarketResult):
     userId: bidsTable.userId,
     gameType: bidsTable.gameType,
     amount: bidsTable.amount,
+    bonusAmount: bidsTable.bonusAmount,
     number: bidsTable.number,
     marketopenclose: bidsTable.marketopenclose,
   })
@@ -252,6 +302,7 @@ export async function processMarketBids(marketId: number, result: MarketResult):
         // Calculate total payout: original bid + (bid * multiplier)
         const profit = bidAmount * multiplier;
         const totalPayout = bidAmount + profit;
+        const payout = splitBetPayout(totalPayout, bid.amount, bid.bonusAmount);
 
         console.log(`Bid ${bid.id} won! BidAmount: ${bidAmount}, Rate: ${multiplier}x, Profit: ${profit}, Total Payout: ${totalPayout}`);
 
@@ -267,7 +318,10 @@ export async function processMarketBids(marketId: number, result: MarketResult):
 
             // Add total payout to user wallet (original bet + profit)
             await tx.update(usersTable)
-              .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalPayout}` })
+              .set({
+                walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+                bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+              })
               .where(eq(usersTable.id, bid.userId));
 
             console.log(`✅ Updated user ${bid.userId} wallet: +${totalPayout} (profit: ${profit})`);
@@ -400,6 +454,7 @@ export async function processMarketBidsPreClose(marketId: number): Promise<{
       userId: bidsTable.userId,
       gameType: bidsTable.gameType,
       amount: bidsTable.amount,
+      bonusAmount: bidsTable.bonusAmount,
       number: bidsTable.number,
       marketopenclose: bidsTable.marketopenclose,
     })
@@ -430,6 +485,7 @@ export async function processMarketBidsPreClose(marketId: number): Promise<{
       if (isWinner) {
         const winnings = calculateWinnings(bidAmount, bid.gameType, gameRates);
         const totalWinnings = bidAmount + winnings;
+        const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
         await db.transaction(async (tx) => {
           // Update bid status to won
@@ -439,7 +495,10 @@ export async function processMarketBidsPreClose(marketId: number): Promise<{
 
           // Add winnings to user wallet
           await tx.update(usersTable)
-            .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+            .set({
+              walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+              bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+            })
             .where(eq(usersTable.id, bid.userId));
         });
 
@@ -492,6 +551,7 @@ export async function processMarkets2Bids(marketId: number, result: string): Pro
     betType: bids2Table.betType,
     number: bids2Table.number,
     amount: bids2Table.amount,
+    bonusAmount: bids2Table.bonusAmount,
     multiplier: bids2Table.multiplier,
   })
     .from(bids2Table)
@@ -539,6 +599,7 @@ export async function processMarkets2Bids(marketId: number, result: string): Pro
       // Calculate winnings: amount + (amount * multiplier)
       const profit = bidAmount * multiplier;
       const totalPayout = bidAmount + profit;
+      const payout = splitBetPayout(totalPayout, bid.amount, bid.bonusAmount);
 
       console.log(`✅ Bid ${bid.id} WON! Amount: ${bidAmount}, Multiplier: ${multiplier}x, Profit: ${profit}, Total: ${totalPayout}`);
 
@@ -556,7 +617,10 @@ export async function processMarkets2Bids(marketId: number, result: string): Pro
 
           // Add total payout to user wallet
           await tx.update(usersTable)
-            .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalPayout}` })
+            .set({
+              walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+              bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+            })
             .where(eq(usersTable.id, bid.userId));
 
           console.log(`✅ Updated user ${bid.userId} wallet: +${totalPayout}`);

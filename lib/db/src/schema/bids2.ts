@@ -21,6 +21,7 @@ export const bids2Table = pgTable("bids2", {
   
   // Amount and rates
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  bonusAmount: numeric("bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
   multiplier: integer("multiplier").default(0), // 9 for digit, 90 for jodi, 1.8 for odd/even
   
   // Market timing

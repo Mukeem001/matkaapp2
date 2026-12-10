@@ -2,8 +2,10 @@ import { Router, type IRouter, Request, Response } from "express";
 import { db, bids2Table, markets2Table, usersTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
+import { allocateBetFunds } from "../lib/bid-processor.js";
 
 const router: IRouter = Router();
+class InsufficientBidFundsError extends Error {}
 
 // ============= Helper Functions =============
 
@@ -227,36 +229,46 @@ router.post("/bids2", userAuthMiddleware, async (req: AuthRequest, res: Response
       return;
     }
 
-    const userBalance = parseFloat(user.walletBalance.toString());
-    if (userBalance < amount) {
-      res.status(400).json({ error: `Insufficient balance. Required: ${amount}, Available: ${userBalance}` });
-      return;
-    }
-
     // Calculate multiplier
     const multiplier = getBet2Multiplier(betType);
 
-    // Deduct amount from wallet
-    await db.update(usersTable)
-      .set({
-        walletBalance: sql`wallet_balance - ${amount}`
-      })
-      .where(eq(usersTable.id, userId));
+    const [bid] = await db.transaction(async (tx) => {
+      const [lockedUser] = await tx.select().from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .for("update");
+      if (!lockedUser) {
+        throw new Error("User not found");
+      }
 
-    // Place bid
-    const [bid] = await db.insert(bids2Table)
-      .values({
-        userId,
-        marketId,
-        marketName: market.name,
-        betType,
-        number,
-        amount: amount.toString(),
-        multiplier,
-        closeTime: market.closeTime,
-        status: "pending"
-      })
-      .returning();
+      const allocation = allocateBetFunds(amount, lockedUser.walletBalance, lockedUser.bonusBalance);
+      if (!allocation.sufficient) {
+        throw new InsufficientBidFundsError(
+          `Insufficient balance. Required: ${allocation.amount}, Available: ${(Number(lockedUser.walletBalance) + Number(lockedUser.bonusBalance)).toFixed(2)}`,
+        );
+      }
+
+      await tx.update(usersTable)
+        .set({
+          walletBalance: sql`${usersTable.walletBalance} - ${allocation.walletAmount}`,
+          bonusBalance: sql`${usersTable.bonusBalance} - ${allocation.bonusAmount}`,
+        })
+        .where(eq(usersTable.id, userId));
+
+      return tx.insert(bids2Table)
+        .values({
+          userId,
+          marketId,
+          marketName: market.name,
+          betType,
+          number,
+          amount: allocation.amount,
+          bonusAmount: allocation.bonusAmount,
+          multiplier,
+          closeTime: market.closeTime,
+          status: "pending",
+        })
+        .returning();
+    });
 
     res.status(201).json({
       success: true,
@@ -268,6 +280,7 @@ router.post("/bids2", userAuthMiddleware, async (req: AuthRequest, res: Response
         betType: bid.betType,
         number: bid.number,
         amount: parseFloat(bid.amount),
+        bonusAmount: parseFloat(bid.bonusAmount),
         multiplier: bid.multiplier,
         closeTime: bid.closeTime,
         status: bid.status,
@@ -275,6 +288,10 @@ router.post("/bids2", userAuthMiddleware, async (req: AuthRequest, res: Response
       }
     });
   } catch (err) {
+    if (err instanceof InsufficientBidFundsError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
     console.error("[Bids2] Error placing bid:", err);
     res.status(500).json({ error: "Failed to place bid", details: err instanceof Error ? err.message : "Unknown error" });
   }
@@ -307,6 +324,7 @@ router.get("/bids2", userAuthMiddleware, async (req: AuthRequest, res: Response)
       betType: b.betType,
       number: b.number,
       amount: parseFloat(b.amount),
+      bonusAmount: parseFloat(b.bonusAmount),
       multiplier: b.multiplier,
       status: b.status,
       winAmount: b.winAmount ? parseFloat(b.winAmount) : 0,

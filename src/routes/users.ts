@@ -104,6 +104,7 @@ router.get("/users", authMiddleware, async (req, res): Promise<void> => {
     users: users.map(u => ({
       ...u,
       walletBalance: parseFloat(u.walletBalance as string),
+      bonusBalance: parseFloat(u.bonusBalance as string),
       createdAt: u.createdAt.toISOString(),
     })),
     total: totalResult?.count ?? 0,
@@ -125,7 +126,12 @@ router.get("/users/:id", authMiddleware, async (req, res): Promise<void> => {
     return;
   }
 
-  res.json({ ...user, walletBalance: parseFloat(user.walletBalance as string), createdAt: user.createdAt.toISOString() });
+  res.json({
+    ...user,
+    walletBalance: parseFloat(user.walletBalance as string),
+    bonusBalance: parseFloat(user.bonusBalance as string),
+    createdAt: user.createdAt.toISOString(),
+  });
 });
 
 router.patch("/users/:id", authMiddleware, async (req, res): Promise<void> => {
@@ -190,7 +196,12 @@ router.patch("/users/:id", authMiddleware, async (req, res): Promise<void> => {
     }
   }
 
-  res.json({ ...user, walletBalance: parseFloat(user.walletBalance as string), createdAt: user.createdAt.toISOString() });
+  res.json({
+    ...user,
+    walletBalance: parseFloat(user.walletBalance as string),
+    bonusBalance: parseFloat(user.bonusBalance as string),
+    createdAt: user.createdAt.toISOString(),
+  });
 });
 
 router.delete("/users/:id", authMiddleware, async (req, res): Promise<void> => {
@@ -224,7 +235,15 @@ router.delete("/users/:id", authMiddleware, async (req, res): Promise<void> => {
     }
 
     console.log(`[Delete User] Successfully deleted user: ${user.id} (${user.email}) and all related records`);
-    res.json({ message: "User and related records deleted successfully", user: { ...user, walletBalance: parseFloat(user.walletBalance as string), createdAt: user.createdAt.toISOString() } });
+    res.json({
+      message: "User and related records deleted successfully",
+      user: {
+        ...user,
+        walletBalance: parseFloat(user.walletBalance as string),
+        bonusBalance: parseFloat(user.bonusBalance as string),
+        createdAt: user.createdAt.toISOString(),
+      },
+    });
   } catch (err) {
     console.error("[Delete User] Error:", err);
     res.status(500).json({ error: (err as Error).message });

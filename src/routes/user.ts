@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db, usersTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { parseTimeString } from "../lib/date-utils.js";
+import { allocateBetFunds } from "../lib/bid-processor.js";
 
 const router: IRouter = Router();
 
@@ -102,6 +103,7 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     email: user.email,
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
+    bonusBalance: parseFloat(user.bonusBalance as string),
     isBlocked: user.isBlocked,
     referralCode: user.referralCode,
     referredBy: user.referredBy,
@@ -138,6 +140,7 @@ router.put("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     email: user.email,
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
+    bonusBalance: parseFloat(user.bonusBalance as string),
     isBlocked: user.isBlocked,
     createdAt: user.createdAt.toISOString(),
   });
@@ -201,6 +204,8 @@ const PlaceBids2Body = z.object({
   marketopenclose: z.string().optional().default("open-bids"),
 });
 
+class InsufficientBidBalanceError extends Error {}
+
 router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const parsed = PlaceBidBody.safeParse(req.body);
   if (!parsed.success) {
@@ -232,12 +237,6 @@ router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Pr
   const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId));
   if (!user || user.isBlocked) {
     res.status(403).json({ error: "User not found or blocked" });
-    return;
-  }
-
-  const currentBalance = parseFloat(user.walletBalance as string);
-  if (currentBalance < amount) {
-    res.status(400).json({ error: "Insufficient balance" });
     return;
   }
 
@@ -274,46 +273,71 @@ router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Pr
     return;
   }
 
-  // Deduct balance and create bid in transaction
-  await db.transaction(async (tx) => {
-    // Deduct balance
-    await tx.update(usersTable)
-      .set({ walletBalance: sql`${usersTable.walletBalance} - ${amount}` })
-      .where(eq(usersTable.id, userId));
+  let bid: typeof bidsTable.$inferSelect;
+  try {
+    bid = await db.transaction(async (tx) => {
+      const [lockedUser] = await tx.select().from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .for("update");
+      if (!lockedUser || lockedUser.isBlocked) {
+        throw new InsufficientBidBalanceError("User not found or blocked");
+      }
 
-    // Create bid with all details
-    const currentTime = new Date();
-    const [bid] = await tx.insert(bidsTable)
-      .values({
-        userId,
-        marketId,
-        marketName: market.name,
-        gameType,
-        amount: amount.toString(),
-        number,
-        marketopenclose: normalizedMarketopenclose,
-        openTime: market.openTime,
-        closeTime: market.closeTime,
-        currentTime,
-      })
-      .returning();
+      const allocation = allocateBetFunds(amount, lockedUser.walletBalance, lockedUser.bonusBalance);
+      if (!allocation.sufficient) {
+        throw new InsufficientBidBalanceError("Insufficient balance");
+      }
 
-    res.status(201).json({
-      bid: {
-        id: bid.id,
-        marketId: bid.marketId,
-        marketName: bid.marketName,
-        gameType: bid.gameType,
-        amount: parseFloat(bid.amount as string),
-        number: bid.number,
-        marketopenclose: normalizedMarketopenclose,
-        openTime: bid.openTime,
-        closeTime: bid.closeTime,
-        currentTime: bid.currentTime?.toISOString() ?? null,
-        status: bid.status,
-        createdAt: bid.createdAt.toISOString(),
-      },
+      await tx.update(usersTable)
+        .set({
+          walletBalance: sql`${usersTable.walletBalance} - ${allocation.walletAmount}`,
+          bonusBalance: sql`${usersTable.bonusBalance} - ${allocation.bonusAmount}`,
+        })
+        .where(eq(usersTable.id, userId));
+
+      const currentTime = new Date();
+      const [createdBid] = await tx.insert(bidsTable)
+        .values({
+          userId,
+          marketId,
+          marketName: market.name,
+          gameType,
+          amount: allocation.amount,
+          bonusAmount: allocation.bonusAmount,
+          number,
+          marketopenclose: normalizedMarketopenclose,
+          openTime: market.openTime,
+          closeTime: market.closeTime,
+          currentTime,
+        })
+        .returning();
+
+      return createdBid;
     });
+  } catch (error) {
+    if (error instanceof InsufficientBidBalanceError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+
+  res.status(201).json({
+    bid: {
+      id: bid.id,
+      marketId: bid.marketId,
+      marketName: bid.marketName,
+      gameType: bid.gameType,
+      amount: parseFloat(bid.amount as string),
+      bonusAmount: parseFloat(bid.bonusAmount as string),
+      number: bid.number,
+      marketopenclose: normalizedMarketopenclose,
+      openTime: bid.openTime,
+      closeTime: bid.closeTime,
+      currentTime: bid.currentTime?.toISOString() ?? null,
+      status: bid.status,
+      createdAt: bid.createdAt.toISOString(),
+    },
   });
 });
 
@@ -334,6 +358,7 @@ router.get("/user/bids", userAuthMiddleware, async (req: AuthRequest, res): Prom
     marketName: bidsTable.marketName,
     gameType: bidsTable.gameType,
     amount: bidsTable.amount,
+    bonusAmount: bidsTable.bonusAmount,
     number: bidsTable.number,
     marketopenclose: bidsTable.marketopenclose,
     openTime: bidsTable.openTime,
@@ -355,6 +380,7 @@ router.get("/user/bids", userAuthMiddleware, async (req: AuthRequest, res): Prom
       marketName: bid.marketName,
       gameType: bid.gameType,
       amount: parseFloat(bid.amount as string),
+      bonusAmount: parseFloat(bid.bonusAmount as string),
       number: bid.number,
       marketopenclose: bid.marketopenclose,
       openTime: bid.openTime,

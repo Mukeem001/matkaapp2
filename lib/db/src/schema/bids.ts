@@ -11,6 +11,7 @@ export const bidsTable = pgTable("bids", {
   marketName: text("market_name").default(""),
   gameType: text("game_type").notNull(), // single_digit, jodi, single_panna, double_panna, triple_panna, half_sangam, full_sangam
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  bonusAmount: numeric("bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
   number: text("number").notNull(),
   marketopenclose: text("market_open_close").default("open-bids"), // open-bids, close-bids, full-sangam, Open Ank - Close Patti, Open Patti - Close Ank
   bidsStatus: text("bids_status").default("open-bids"), // open-bids, close-bids

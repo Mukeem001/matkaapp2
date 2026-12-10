@@ -5,7 +5,7 @@ import { db, bidsTable, usersTable, marketsTable, resultsTable, gameRatesTable }
 import { GetBidsQueryParams } from "@workspace/api-zod";
 import { authMiddleware } from "../middlewares/auth.js";
 import { getTodayDateIST } from "../lib/date-utils.js";
-import { processMarketBidsPreClose, isBidWinner, calculateWinnings } from "../lib/bid-processor.js";
+import { processMarketBidsPreClose, isBidWinner, calculateWinnings, splitBetPayout } from "../lib/bid-processor.js";
 
 const router: IRouter = Router();
 
@@ -311,6 +311,7 @@ router.post("/process-now/:marketId", authMiddleware, async (req, res): Promise<
       userId: bidsTable.userId,
       gameType: bidsTable.gameType,
       amount: bidsTable.amount,
+      bonusAmount: bidsTable.bonusAmount,
       number: bidsTable.number,
     })
       .from(bidsTable)
@@ -352,6 +353,7 @@ router.post("/process-now/:marketId", authMiddleware, async (req, res): Promise<
       if (isWinner) {
         const winnings = calculateWinnings(bidAmount, bid.gameType, gameRates);
         const totalWinnings = bidAmount + winnings;
+        const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
         await db.transaction(async (tx) => {
           await tx.update(bidsTable)
@@ -359,7 +361,10 @@ router.post("/process-now/:marketId", authMiddleware, async (req, res): Promise<
             .where(eq(bidsTable.id, bid.id));
 
           await tx.update(usersTable)
-            .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+            .set({
+              walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+              bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+            })
             .where(eq(usersTable.id, bid.userId));
         });
 
@@ -536,10 +541,14 @@ router.post("/fix-and-process/:bidId", async (req, res): Promise<void> => {
       const bidAmount = parseFloat(bid.amount as string);
       const winnings = bidAmount * rate;
       const totalWinnings = bidAmount + winnings;
+      const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
       await db.update(bidsTable).set({ status: "won" }).where(eq(bidsTable.id, bidId));
       await db.update(usersTable)
-        .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+        .set({
+          walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+          bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+        })
         .where(eq(usersTable.id, bid.userId));
 
       res.json({
@@ -675,6 +684,7 @@ router.post("/manual-process/:marketId", async (req, res): Promise<void> => {
       userId: bidsTable.userId,
       gameType: bidsTable.gameType,
       amount: bidsTable.amount,
+      bonusAmount: bidsTable.bonusAmount,
       number: bidsTable.number,
     })
       .from(bidsTable)
@@ -726,6 +736,7 @@ router.post("/manual-process/:marketId", async (req, res): Promise<void> => {
         const rateKey = gameTypeMap[bid.gameType] || "singleDigit";
         const winnings = bidAmount * gameRates[rateKey];
         const totalWinnings = bidAmount + winnings;
+        const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
         await db.transaction(async (tx) => {
           await tx.update(bidsTable)
@@ -733,7 +744,10 @@ router.post("/manual-process/:marketId", async (req, res): Promise<void> => {
             .where(eq(bidsTable.id, bid.id));
 
           await tx.update(usersTable)
-            .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+            .set({
+              walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+              bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+            })
             .where(eq(usersTable.id, bid.userId));
         });
 
@@ -781,6 +795,7 @@ router.post("/auto-process", async (req, res): Promise<void> => {
         marketId: bidsTable.marketId,
         gameType: bidsTable.gameType,
         amount: bidsTable.amount,
+        bonusAmount: bidsTable.bonusAmount,
         number: bidsTable.number,
         createdAt: bidsTable.createdAt,
       })
@@ -897,6 +912,7 @@ router.post("/auto-process", async (req, res): Promise<void> => {
           const bidAmount = parseFloat(bid.amount as string);
           const winnings = bidAmount * gameRates[rateKey];
           const totalWinnings = bidAmount + winnings;
+          const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
           // Update bid and user wallet in transaction
           await db.transaction(async (tx) => {
@@ -905,7 +921,10 @@ router.post("/auto-process", async (req, res): Promise<void> => {
               .where(eq(bidsTable.id, bid.id));
 
             await tx.update(usersTable)
-              .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+              .set({
+                walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+                bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+              })
               .where(eq(usersTable.id, bid.userId));
           });
 
@@ -970,6 +989,7 @@ router.post("/process-market/:marketId", async (req, res): Promise<void> => {
         marketId: bidsTable.marketId,
         gameType: bidsTable.gameType,
         amount: bidsTable.amount,
+        bonusAmount: bidsTable.bonusAmount,
         number: bidsTable.number,
         createdAt: bidsTable.createdAt,
       })
@@ -1061,6 +1081,7 @@ router.post("/process-market/:marketId", async (req, res): Promise<void> => {
           const bidAmount = parseFloat(bid.amount as string);
           const winnings = bidAmount * gameRates[rateKey];
           const totalWinnings = bidAmount + winnings;
+          const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
           await db.transaction(async (tx) => {
             await tx.update(bidsTable)
@@ -1068,7 +1089,10 @@ router.post("/process-market/:marketId", async (req, res): Promise<void> => {
               .where(eq(bidsTable.id, bid.id));
 
             await tx.update(usersTable)
-              .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+              .set({
+                walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+                bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+              })
               .where(eq(usersTable.id, bid.userId));
           });
 
@@ -1173,6 +1197,7 @@ router.post("/force-process-market/:marketId", async (req, res): Promise<void> =
       marketId: bidsTable.marketId,
       gameType: bidsTable.gameType,
       amount: bidsTable.amount,
+      bonusAmount: bidsTable.bonusAmount,
       number: bidsTable.number,
       createdAt: bidsTable.createdAt,
     })
@@ -1272,6 +1297,7 @@ router.post("/force-process-market/:marketId", async (req, res): Promise<void> =
           const bidAmount = parseFloat(bid.amount as string);
           const winnings = bidAmount * gameRates[rateKey];
           const totalWinnings = bidAmount + winnings;
+          const payout = splitBetPayout(totalWinnings, bid.amount, bid.bonusAmount);
 
           await db.transaction(async (tx) => {
             await tx.update(bidsTable)
@@ -1279,7 +1305,10 @@ router.post("/force-process-market/:marketId", async (req, res): Promise<void> =
               .where(eq(bidsTable.id, bid.id));
 
             await tx.update(usersTable)
-              .set({ walletBalance: sql`${usersTable.walletBalance} + ${totalWinnings}` })
+              .set({
+                walletBalance: sql`${usersTable.walletBalance} + ${payout.walletAmount}`,
+                bonusBalance: sql`${usersTable.bonusBalance} + ${payout.bonusAmount}`,
+              })
               .where(eq(usersTable.id, bid.userId));
           });
 

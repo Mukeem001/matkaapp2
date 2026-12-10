@@ -22,6 +22,7 @@ import Withdrawals from "@/pages/withdrawals";
 import Notices from "@/pages/notices";
 import Logs from "@/pages/logs";
 import Settings from "@/pages/settings";
+import ReferralSettings from "@/pages/referral-settings";
 
 // Configure React Query with aggressive cache busting for market status updates
 const queryClient = new QueryClient({
@@ -85,6 +86,9 @@ function Router() {
       </Route>
       <Route path="/settings">
         <ProtectedRoute component={() => <Layout><Settings /></Layout>} />
+      </Route>
+      <Route path="/referral-settings">
+        <ProtectedRoute component={() => <Layout><ReferralSettings /></Layout>} />
       </Route>
       
       <Route component={NotFound} />

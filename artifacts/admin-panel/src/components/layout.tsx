@@ -14,7 +14,8 @@ import {
   Settings,
   LogOut,
   Menu,
-  ScrollText
+  ScrollText,
+  Gift
 } from "lucide-react";
 import { 
   SidebarProvider, 
@@ -43,6 +44,7 @@ const navigation = [
   { name: "Notices", href: "/notices", icon: Bell },
   { name: "Scraper Logs", href: "/logs", icon: ScrollText },
   { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Referral Settings", href: "/referral-settings", icon: Gift },
 ];
 
 function AppSidebar() {

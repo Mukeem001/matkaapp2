@@ -10,6 +10,7 @@ export interface User {
     name: string;
     phone: string;
     walletBalance: number;
+    bonusBalance: number;
     isBlocked: boolean;
     createdAt: string;
 }
