@@ -434,7 +434,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: A referral code has already been applied
+          description: Referral code already applied or would create a circular referral chain
           content:
             application/json:
               schema:

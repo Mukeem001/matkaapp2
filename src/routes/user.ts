@@ -160,6 +160,26 @@ router.post("/user/apply-referral", userAuthMiddleware, async (req: AuthRequest,
     if (referrer.id === user.id) {
       return { error: "You cannot apply your own referral code", status: 400 as const };
     }
+    const referralAncestors = await tx.execute(sql`
+      WITH RECURSIVE referral_ancestors AS (
+        SELECT id, referred_by, ARRAY[id] AS visited
+        FROM users
+        WHERE id = ${referrer.id}
+        UNION ALL
+        SELECT parent.id, parent.referred_by, referral_ancestors.visited || parent.id
+        FROM users AS parent
+        INNER JOIN referral_ancestors
+          ON parent.referral_code = referral_ancestors.referred_by
+        WHERE NOT parent.id = ANY(referral_ancestors.visited)
+      )
+      SELECT 1
+      FROM referral_ancestors
+      WHERE id = ${user.id}
+      LIMIT 1
+    `);
+    if (referralAncestors.rows.length > 0) {
+      return { error: "Circular referrals are not allowed", status: 409 as const };
+    }
 
     const [settings] = await tx.select({
       referralBonusAmount: settingsTable.referralBonusAmount,
