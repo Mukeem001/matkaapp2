@@ -481,6 +481,46 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
   }
 });
 
+const UpdateUserPasswordBody = z.object({
+  newPassword: z.string().min(6).max(128),
+});
+
+router.put("/auth/update-password", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const parsed = UpdateUserPasswordBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "New password must be between 6 and 128 characters" });
+    return;
+  }
+
+  const userId = req.userId;
+  if (!Number.isInteger(userId) || !userId || userId < 1) {
+    res.status(401).json({ error: "Invalid user token" });
+    return;
+  }
+
+  const [user] = await db.select({
+    id: usersTable.id,
+    isBlocked: usersTable.isBlocked,
+  }).from(usersTable)
+    .where(eq(usersTable.id, userId));
+
+  if (!user) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+  if (user.isBlocked) {
+    res.status(403).json({ error: "User is blocked" });
+    return;
+  }
+
+  const password = await bcrypt.hash(parsed.data.newPassword, 10);
+  await db.update(usersTable)
+    .set({ password })
+    .where(eq(usersTable.id, userId));
+
+  res.json({ success: true, message: "Password updated successfully" });
+});
+
 const EmailOtpRequestBody = z.object({
   email: z.string().trim().email().transform((email) => email.toLowerCase()),
 });

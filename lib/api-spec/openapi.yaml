@@ -177,6 +177,51 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/update-password:
+    put:
+      operationId: updateUserPassword
+      tags: [auth]
+      summary: Update the authenticated user's password
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePasswordRequest"
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid password
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid user token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: User is blocked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/google-login:
     post:
       operationId: googleLogin
@@ -1196,6 +1241,16 @@ components:
       oneOf:
         - required: [email]
         - required: [phone]
+
+    UpdatePasswordRequest:
+      type: object
+      properties:
+        newPassword:
+          type: string
+          minLength: 6
+          maxLength: 128
+      required:
+        - newPassword
 
     GoogleLoginRequest:
       type: object
