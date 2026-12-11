@@ -24,6 +24,8 @@ services:
         sync: false
       - key: RESEND_FROM_EMAIL
         value: otp@newbrainquiz.online
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: FRONTEND_URL_WWW

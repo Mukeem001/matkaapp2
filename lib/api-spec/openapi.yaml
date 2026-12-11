@@ -177,6 +177,55 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/google-login:
+    post:
+      operationId: googleLogin
+      tags: [auth]
+      summary: Verify a Firebase Google ID token and log in or register the user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleLoginRequest"
+      responses:
+        "200":
+          description: Login successful or account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserLoginResponse"
+        "400":
+          description: Missing or invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid token or unverified/non-Google account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The user account is blocked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The email or Firebase identity is linked to another account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Firebase Admin is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/forgot-password/send-otp:
     post:
       operationId: sendPasswordResetOtp
@@ -1148,6 +1197,23 @@ components:
         - required: [email]
         - required: [phone]
 
+    GoogleLoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: Optional client email; the server verifies it against the Firebase token.
+        idToken:
+          type: string
+          description: Firebase ID token obtained from the signed-in Google Firebase user.
+        googleIdToken:
+          type: string
+          description: Alias for idToken.
+      oneOf:
+        - required: [idToken]
+        - required: [googleIdToken]
+
     UserLoginResponse:
       type: object
       properties:
@@ -1319,6 +1385,9 @@ components:
         email:
           type: string
           format: email
+          nullable: true
+        firebaseUid:
+          type: string
           nullable: true
         phone:
           type: string
