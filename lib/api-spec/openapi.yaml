@@ -389,6 +389,57 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /user/apply-referral:
+    post:
+      operationId: applyReferralCode
+      tags: [users]
+      summary: Apply a referral code to the authenticated user's account
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyReferralRequest"
+      responses:
+        "200":
+          description: Referral rewards credited successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid referral code or self-referral
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid user token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: User is blocked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A referral code has already been applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/me:
     get:
       operationId: getAdminMe
@@ -1148,7 +1199,7 @@ paths:
     get:
       operationId: getReferralBonusSettings
       tags: [settings]
-      summary: Get the referral reward amount
+      summary: Get referrer and joining referral rewards
       security:
         - bearerAuth: []
       responses:
@@ -1161,7 +1212,7 @@ paths:
     put:
       operationId: updateReferralBonusSettings
       tags: [settings]
-      summary: Update the referral reward amount
+      summary: Update the referrer reward and joining bonus
       security:
         - bearerAuth: []
       requestBody:
@@ -1169,7 +1220,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReferralBonusSettings"
+              $ref: "#/components/schemas/UpdateReferralBonusSettingsRequest"
       responses:
         "200":
           description: Updated referral bonus settings
@@ -1370,6 +1421,16 @@ components:
         - password
         - otp
 
+    ApplyReferralRequest:
+      type: object
+      properties:
+        referralCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+      required:
+        - referralCode
+
     SignupResponse:
       type: object
       properties:
@@ -1487,9 +1548,27 @@ components:
         referralBonusAmount:
           type: number
           minimum: 0
-          description: Amount credited to the referrer's main wallet after a successful referred signup.
+          description: Reward credited to the referrer's main wallet.
+        referralJoiningBonusAmount:
+          type: number
+          minimum: 0
+          description: Joining bonus credited to the user who applies the code.
       required:
         - referralBonusAmount
+        - referralJoiningBonusAmount
+
+    UpdateReferralBonusSettingsRequest:
+      type: object
+      properties:
+        referralBonusAmount:
+          type: number
+          minimum: 0
+        referralJoiningBonusAmount:
+          type: number
+          minimum: 0
+      anyOf:
+        - required: [referralBonusAmount]
+        - required: [referralJoiningBonusAmount]
 
     UserListResponse:
       type: object

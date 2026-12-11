@@ -766,6 +766,17 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         throw new Error("Unable to generate a unique referral code");
       }
 
+      const [settings] = referrer
+        ? await tx.select({
+          referralBonusAmount: settingsTable.referralBonusAmount,
+          referralJoiningBonusAmount: settingsTable.referralJoiningBonusAmount,
+        }).from(settingsTable).limit(1)
+        : [];
+      const referralBonusAmount = Number(settings?.referralBonusAmount ?? 0);
+      const referralJoiningBonusAmount = referrer
+        ? Number(settings?.referralJoiningBonusAmount ?? 0)
+        : 0;
+
       const hashedPassword = await bcrypt.hash(password, 10);
       const [createdUser] = await tx.insert(usersTable)
         .values({
@@ -773,6 +784,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
           email,
           phone: phone ?? null,
           password: hashedPassword,
+          walletBalance: referralJoiningBonusAmount.toFixed(2),
           referralCode: generatedReferralCode,
           referredBy: referrer?.referralCode ?? null,
         })
@@ -785,10 +797,6 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       await tx.delete(emailOtpsTable).where(eq(emailOtpsTable.email, email));
 
       if (referrer) {
-        const [settings] = await tx.select({ referralBonusAmount: settingsTable.referralBonusAmount })
-          .from(settingsTable)
-          .limit(1);
-        const referralBonusAmount = Number(settings?.referralBonusAmount ?? 0);
         await tx.update(usersTable)
           .set({
             totalReferrals: sql`${usersTable.totalReferrals} + 1`,

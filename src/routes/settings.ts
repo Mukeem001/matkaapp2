@@ -9,8 +9,12 @@ import path from "path";
 import fs from "fs";
 
 const router: IRouter = Router();
+const ReferralBonusAmount = z.number().finite().min(0).max(9999999999.99);
 const ReferralBonusBody = z.object({
-  referralBonusAmount: z.number().finite().min(0).max(9999999999.99),
+  referralBonusAmount: ReferralBonusAmount.optional(),
+  referralJoiningBonusAmount: ReferralBonusAmount.optional(),
+}).refine((body) => body.referralBonusAmount !== undefined || body.referralJoiningBonusAmount !== undefined, {
+  message: "At least one referral bonus amount must be provided",
 });
 
 // Setup multer for QR code image upload
@@ -99,7 +103,10 @@ router.get("/settings/referral-bonus", authMiddleware, async (_req, res): Promis
   if (!settings) {
     [settings] = await db.insert(settingsTable).values({ appName: "Matka Admin" }).returning();
   }
-  res.json({ referralBonusAmount: Number(settings.referralBonusAmount) });
+  res.json({
+    referralBonusAmount: Number(settings.referralBonusAmount),
+    referralJoiningBonusAmount: Number(settings.referralJoiningBonusAmount),
+  });
 });
 
 router.put("/settings/referral-bonus", authMiddleware, async (req, res): Promise<void> => {
@@ -115,10 +122,20 @@ router.put("/settings/referral-bonus", authMiddleware, async (req, res): Promise
   }
 
   const [updated] = await db.update(settingsTable)
-    .set({ referralBonusAmount: body.data.referralBonusAmount.toFixed(2) })
+    .set({
+      ...(body.data.referralBonusAmount !== undefined
+        ? { referralBonusAmount: body.data.referralBonusAmount.toFixed(2) }
+        : {}),
+      ...(body.data.referralJoiningBonusAmount !== undefined
+        ? { referralJoiningBonusAmount: body.data.referralJoiningBonusAmount.toFixed(2) }
+        : {}),
+    })
     .where(eq(settingsTable.id, settings.id))
     .returning();
-  res.json({ referralBonusAmount: Number(updated.referralBonusAmount) });
+  res.json({
+    referralBonusAmount: Number(updated.referralBonusAmount),
+    referralJoiningBonusAmount: Number(updated.referralJoiningBonusAmount),
+  });
 });
 
 // Upload QR code endpoint

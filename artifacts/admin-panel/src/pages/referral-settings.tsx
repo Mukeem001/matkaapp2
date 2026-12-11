@@ -10,6 +10,7 @@ const API_BASE_URL = import.meta.env.DEV ? "" : (import.meta.env.VITE_API_URL ||
 
 export default function ReferralSettings() {
   const [referralBonusAmount, setReferralBonusAmount] = useState("0");
+  const [referralJoiningBonusAmount, setReferralJoiningBonusAmount] = useState("0");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const { toast } = useToast();
@@ -24,6 +25,7 @@ export default function ReferralSettings() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         setReferralBonusAmount(String(result.referralBonusAmount ?? 0));
+        setReferralJoiningBonusAmount(String(result.referralJoiningBonusAmount ?? 0));
       } catch (error) {
         toast({
           title: "Could not load referral settings",
@@ -40,9 +42,17 @@ export default function ReferralSettings() {
 
   const saveSettings = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const amount = Number(referralBonusAmount);
-    if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) {
-      toast({ title: "Enter a valid non-negative bonus amount", variant: "destructive" });
+    const referrerAmount = Number(referralBonusAmount);
+    const joiningAmount = Number(referralJoiningBonusAmount);
+    if (
+      !Number.isFinite(referrerAmount)
+      || referrerAmount < 0
+      || referrerAmount > 9999999999.99
+      || !Number.isFinite(joiningAmount)
+      || joiningAmount < 0
+      || joiningAmount > 9999999999.99
+    ) {
+      toast({ title: "Enter valid non-negative bonus amounts", variant: "destructive" });
       return;
     }
 
@@ -55,11 +65,15 @@ export default function ReferralSettings() {
           "Content-Type": "application/json",
           Authorization: token ? `Bearer ${token}` : "",
         },
-        body: JSON.stringify({ referralBonusAmount: amount }),
+        body: JSON.stringify({
+          referralBonusAmount: referrerAmount,
+          referralJoiningBonusAmount: joiningAmount,
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       setReferralBonusAmount(String(result.referralBonusAmount));
+      setReferralJoiningBonusAmount(String(result.referralJoiningBonusAmount));
       toast({ title: "Referral settings saved" });
     } catch (error) {
       toast({
@@ -81,7 +95,7 @@ export default function ReferralSettings() {
             <div>
               <CardTitle>Referral Bonus</CardTitle>
               <CardDescription>
-                Set the reward credited to the referrer's main wallet after a successful signup.
+                Configure the rewards for the person who shares a code and the person who applies it.
               </CardDescription>
             </div>
           </div>
@@ -89,7 +103,7 @@ export default function ReferralSettings() {
         <CardContent>
           <form onSubmit={saveSettings} className="max-w-md space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="referral-bonus-amount">Referral reward (₹)</Label>
+              <Label htmlFor="referral-bonus-amount">Referrer reward (₹)</Label>
               <Input
                 id="referral-bonus-amount"
                 type="number"
@@ -101,7 +115,23 @@ export default function ReferralSettings() {
                 required
               />
               <p className="text-sm text-muted-foreground">
-                Set to 0 to disable the referral reward. Referral rewards are added to the main wallet.
+                Credited to the user who shared the referral code, in the main wallet.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="referral-joining-bonus-amount">Joining bonus (₹)</Label>
+              <Input
+                id="referral-joining-bonus-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={referralJoiningBonusAmount}
+                onChange={(event) => setReferralJoiningBonusAmount(event.target.value)}
+                disabled={isLoading || isSaving}
+                required
+              />
+              <p className="text-sm text-muted-foreground">
+                Credited to the new user who applies the referral code, in the main wallet.
               </p>
             </div>
             <Button type="submit" disabled={isLoading || isSaving}>

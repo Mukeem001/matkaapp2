@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { eq, and, desc, count, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, usersTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
+import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { parseTimeString } from "../lib/date-utils.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
@@ -116,6 +116,85 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
 const UpdateProfileBody = z.object({
   name: z.string().min(1).optional(),
   phone: z.string().min(4).optional(),
+});
+
+const ApplyReferralBody = z.object({
+  referralCode: z.string().trim().min(1).max(64).transform((code) => code.toUpperCase()),
+});
+
+router.post("/user/apply-referral", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const parsed = ApplyReferralBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid referral code is required" });
+    return;
+  }
+
+  const userId = req.userId;
+  if (!Number.isInteger(userId) || !userId || userId < 1) {
+    res.status(401).json({ error: "Invalid user token" });
+    return;
+  }
+
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('apply-referral'))`);
+
+    const [user] = await tx.select().from(usersTable)
+      .where(eq(usersTable.id, userId))
+      .for("update");
+    if (!user) {
+      return { error: "User not found", status: 404 as const };
+    }
+    if (user.isBlocked) {
+      return { error: "User is blocked", status: 403 as const };
+    }
+    if (user.referredBy) {
+      return { error: "A referral code has already been applied", status: 409 as const };
+    }
+
+    const [referrer] = await tx.select().from(usersTable)
+      .where(eq(usersTable.referralCode, parsed.data.referralCode))
+      .for("update");
+    if (!referrer) {
+      return { error: "Invalid referral code", status: 400 as const };
+    }
+    if (referrer.id === user.id) {
+      return { error: "You cannot apply your own referral code", status: 400 as const };
+    }
+
+    const [settings] = await tx.select({
+      referralBonusAmount: settingsTable.referralBonusAmount,
+      referralJoiningBonusAmount: settingsTable.referralJoiningBonusAmount,
+    }).from(settingsTable).limit(1);
+    const referrerReward = Number(settings?.referralBonusAmount ?? 0).toFixed(2);
+    const joiningBonus = Number(settings?.referralJoiningBonusAmount ?? 0).toFixed(2);
+
+    await tx.update(usersTable)
+      .set({
+        referredBy: referrer.referralCode,
+        walletBalance: sql`${usersTable.walletBalance} + ${joiningBonus}`,
+      })
+      .where(eq(usersTable.id, user.id));
+
+    await tx.update(usersTable)
+      .set({
+        totalReferrals: sql`${usersTable.totalReferrals} + 1`,
+        walletBalance: sql`${usersTable.walletBalance} + ${referrerReward}`,
+        totalReferralEarnings: sql`${usersTable.totalReferralEarnings} + ${referrerReward}`,
+      })
+      .where(eq(usersTable.id, referrer.id));
+
+    return { success: true };
+  });
+
+  if ("error" in result) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.json({
+    success: true,
+    message: "Referral code applied successfully! Bonus added.",
+  });
 });
 
 router.put("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {

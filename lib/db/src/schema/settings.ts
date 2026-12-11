@@ -16,6 +16,7 @@ export const settingsTable = pgTable("settings", {
   bankIfscCode: text("bank_ifsc_code"),
   qrCodeUrl: text("qr_code_url"),
   referralBonusAmount: numeric("referral_bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  referralJoiningBonusAmount: numeric("referral_joining_bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
 });
 
 export const insertSettingsSchema = createInsertSchema(settingsTable).omit({ id: true });
