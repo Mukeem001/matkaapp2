@@ -13,6 +13,10 @@ const router: IRouter = Router();
 
 const FirebaseGoogleLoginBody = z.object({
   email: z.string().trim().email().optional(),
+  phone: z.preprocess(
+    (phone) => phone === null || (typeof phone === "string" && phone.trim() === "") ? undefined : phone,
+    z.string().trim().min(4).max(32).optional(),
+  ),
   idToken: z.string().min(1).max(8192).optional(),
   googleIdToken: z.string().min(1).max(8192).optional(),
 }).refine((body) => Boolean(body.idToken) !== Boolean(body.googleIdToken), {
@@ -278,6 +282,7 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
   }
 
   const name = decodedToken.name?.trim().slice(0, 100) || email.split("@")[0];
+  const phone = parsed.data.phone;
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
 
@@ -288,7 +293,37 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
       if (emailUser.isBlocked) {
         return { error: "User is blocked", status: 403 as const };
       }
-      return { user: emailUser };
+
+      if (!phone || emailUser.phone) {
+        return { user: emailUser };
+      }
+
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"phone:" + phone}))`);
+      const [phoneUser] = await tx.select({ id: usersTable.id }).from(usersTable)
+        .where(eq(usersTable.phone, phone))
+        .limit(1);
+      if (phoneUser && phoneUser.id !== emailUser.id) {
+        return { error: "Phone number is already in use", status: 409 as const };
+      }
+
+      const [updatedUser] = await tx.update(usersTable)
+        .set({ phone })
+        .where(eq(usersTable.id, emailUser.id))
+        .returning();
+      if (!updatedUser) {
+        throw new Error("Failed to save Google account phone number");
+      }
+      return { user: updatedUser };
+    }
+
+    if (phone) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"phone:" + phone}))`);
+      const [phoneUser] = await tx.select({ id: usersTable.id }).from(usersTable)
+        .where(eq(usersTable.phone, phone))
+        .limit(1);
+      if (phoneUser) {
+        return { error: "Phone number is already in use", status: 409 as const };
+      }
     }
 
     let referralCode: string | undefined;
@@ -313,7 +348,7 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
       .values({
         name,
         email,
-        phone: null,
+        phone: phone ?? null,
         password: passwordHash,
         referralCode,
       })

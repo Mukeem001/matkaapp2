@@ -213,6 +213,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The phone number is already in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Firebase Admin is not configured
           content:
@@ -1198,6 +1204,11 @@ components:
           type: string
           format: email
           description: Optional client email; the server verifies it against the Firebase token.
+        phone:
+          type: string
+          minLength: 4
+          maxLength: 32
+          description: Optional phone number. Saved for new accounts, or added to an existing account if it has no phone. Existing phone numbers are not overwritten.
         idToken:
           type: string
           description: Firebase ID token obtained from the signed-in Google Firebase user.
