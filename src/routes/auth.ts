@@ -279,35 +279,7 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
 
   const name = decodedToken.name?.trim().slice(0, 100) || email.split("@")[0];
   const result = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"firebase:" + decodedToken.uid}))`);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
-
-    const [linkedUser] = await tx.select().from(usersTable)
-      .where(eq(usersTable.firebaseUid, decodedToken.uid))
-      .limit(1);
-    if (linkedUser) {
-      if (linkedUser.isBlocked) {
-        return { error: "User is blocked", status: 403 as const };
-      }
-
-      if (linkedUser.email?.toLowerCase() !== email) {
-        const [emailOwner] = await tx.select({ id: usersTable.id }).from(usersTable)
-          .where(sql`lower(${usersTable.email}) = ${email}`)
-          .limit(1);
-        if (emailOwner && emailOwner.id !== linkedUser.id) {
-          return { error: "Email is linked to a different account", status: 409 as const };
-        }
-        const [updatedUser] = await tx.update(usersTable)
-          .set({ email })
-          .where(eq(usersTable.id, linkedUser.id))
-          .returning();
-        if (!updatedUser) {
-          throw new Error("Failed to update Google account email");
-        }
-        linkedUser.email = updatedUser.email;
-      }
-      return { user: linkedUser };
-    }
 
     const [emailUser] = await tx.select().from(usersTable)
       .where(sql`lower(${usersTable.email}) = ${email}`)
@@ -316,21 +288,7 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
       if (emailUser.isBlocked) {
         return { error: "User is blocked", status: 403 as const };
       }
-      if (emailUser.firebaseUid) {
-        return { error: "Email is linked to a different Google account", status: 409 as const };
-      }
-
-      const [linkedByEmail] = await tx.update(usersTable)
-        .set({ firebaseUid: decodedToken.uid })
-        .where(and(
-          eq(usersTable.id, emailUser.id),
-          sql`${usersTable.firebaseUid} IS NULL`,
-        ))
-        .returning();
-      if (!linkedByEmail) {
-        return { error: "Unable to link Google account", status: 409 as const };
-      }
-      return { user: linkedByEmail };
+      return { user: emailUser };
     }
 
     let referralCode: string | undefined;
@@ -357,7 +315,6 @@ router.post("/auth/google-login", async (req, res): Promise<void> => {
         email,
         phone: null,
         password: passwordHash,
-        firebaseUid: decodedToken.uid,
         referralCode,
       })
       .returning();

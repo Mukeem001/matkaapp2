@@ -213,12 +213,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: The email or Firebase identity is linked to another account
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Firebase Admin is not configured
           content:
@@ -1385,9 +1379,6 @@ components:
         email:
           type: string
           format: email
-          nullable: true
-        firebaseUid:
-          type: string
           nullable: true
         phone:
           type: string
