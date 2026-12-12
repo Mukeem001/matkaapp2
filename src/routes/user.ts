@@ -1,9 +1,9 @@
 import { Router, type IRouter } from "express";
-import { eq, and, desc, count, sql } from "drizzle-orm";
+import { eq, and, desc, count, sql, gte, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
-import { parseTimeString } from "../lib/date-utils.js";
+import { getTodayDateIST, parseTimeString } from "../lib/date-utils.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
 
 const router: IRouter = Router();
@@ -358,7 +358,11 @@ router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Pr
 
   const normalizedMarketopenclose = normalizeMarketopenclose(marketopenclose);
 
-  // Check for duplicate bid (same user, market, game type, number, normalized marketopenclose)
+  const todayIST = getTodayDateIST();
+  const todayStart = new Date(`${todayIST}T00:00:00.000+05:30`);
+  const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
+
+  // Prevent duplicate bids within the same IST calendar day.
   const [existingBid] = await db.select()
     .from(bidsTable)
     .where(and(
@@ -366,7 +370,9 @@ router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Pr
       eq(bidsTable.marketId, marketId),
       eq(bidsTable.gameType, gameType),
       eq(bidsTable.number, number),
-      eq(bidsTable.marketopenclose, normalizedMarketopenclose)
+      eq(bidsTable.marketopenclose, normalizedMarketopenclose),
+      gte(bidsTable.createdAt, todayStart),
+      lt(bidsTable.createdAt, tomorrowStart)
     ));
 
   if (existingBid) {
