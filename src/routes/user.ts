@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import axios from "axios";
 import { randomUUID } from "node:crypto";
-import { eq, and, desc, count, sql, gte, lt } from "drizzle-orm";
+import { eq, and, desc, count, sql, gte, lt, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
@@ -685,6 +685,41 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
 
   try {
     const userId = req.userId!;
+    const hasManualPaymentDetails = Boolean(
+      parsed.data.transactionId?.trim() || parsed.data.screenshotUrl?.trim(),
+    );
+
+    if (parsed.data.paymentMethod.trim().toLowerCase() === "upi" && !hasManualPaymentDetails) {
+      const recentGatewayOrderAfter = new Date(Date.now() - 10 * 60 * 1000);
+      const recentGatewayDeposits = await db.select().from(depositsTable)
+        .where(and(
+          eq(depositsTable.userId, userId),
+          eq(depositsTable.amount, parsed.data.amount.toFixed(2)),
+          inArray(depositsTable.status, ["pending", "success"]),
+          isNotNull(depositsTable.gatewayMerchantOrderId),
+          gte(depositsTable.createdAt, recentGatewayOrderAfter),
+        ))
+        .orderBy(desc(depositsTable.createdAt))
+        .limit(2);
+
+      if (recentGatewayDeposits.length === 1) {
+        const [existingGatewayDeposit] = recentGatewayDeposits;
+        res.status(200).json({
+          deposit: {
+            id: existingGatewayDeposit.id,
+            amount: parseFloat(existingGatewayDeposit.amount as string),
+            status: existingGatewayDeposit.status,
+            paymentMethod: existingGatewayDeposit.paymentMethod,
+            transactionId: existingGatewayDeposit.transactionId,
+            screenshotUrl: existingGatewayDeposit.screenshotUrl,
+            createdAt: existingGatewayDeposit.createdAt.toISOString(),
+            processedAt: existingGatewayDeposit.processedAt?.toISOString(),
+          },
+        });
+        return;
+      }
+    }
+
     const [deposit] = await db.insert(depositsTable)
       .values({
         userId,
