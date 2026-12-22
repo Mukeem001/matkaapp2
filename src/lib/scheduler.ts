@@ -5,17 +5,35 @@ import { fetchAndUpdateMarketResult } from "./scraper.js";
 import { fetchAndUpdateMarkets2Result, updateMarket2ActivityStatus } from "./scraper2.js";
 import { processMarketBidsPreClose, processMarketBids } from "./bid-processor.js";
 import { getTodayDateIST, parseTimeString } from "./date-utils.js";
+import {
+  syncConfirmedGatewayDeposits,
+  validateGatewayTokenEncryptionKey,
+} from "./payment-gateway.js";
 
 let schedulerTask: cron.ScheduledTask | null = null;
 let midnightResetTask: cron.ScheduledTask | null = null;
 let keepAliveTask: cron.ScheduledTask | null = null;
+let gatewayPaymentSyncTask: cron.ScheduledTask | null = null;
 let lastRunAt: Date | null = null;
 let lastMidnightResetDate: string | null = null;  // Track last reset date (YYYY-MM-DD)
 let isRunning = false;
 let keepAlivePingInProgress = false;
+let gatewayPaymentSyncInProgress = false;
 let lastMarketStatus: Map<number, boolean> = new Map(); // Track market status changes to detect closures
 const SCHEDULER_INTERVAL_MINUTES = 5;
 const KEEP_ALIVE_INTERVAL_MINUTES = 10;
+
+async function runGatewayPaymentSync(): Promise<void> {
+  if (gatewayPaymentSyncInProgress) return;
+  gatewayPaymentSyncInProgress = true;
+  try {
+    await syncConfirmedGatewayDeposits();
+  } catch (error) {
+    console.error("[Payment Gateway] Scheduled sync failed:", error);
+  } finally {
+    gatewayPaymentSyncInProgress = false;
+  }
+}
 
 async function pingKeepAliveUrl(url: string): Promise<void> {
   if (keepAlivePingInProgress) {
@@ -293,6 +311,20 @@ export function startScheduler() {
   }
 
   startKeepAlive();
+  if (process.env.PAY_GATEWAY_URL && process.env.PAY_GATEWAY_TOKEN_ENCRYPTION_KEY) {
+    try {
+      validateGatewayTokenEncryptionKey();
+      void runGatewayPaymentSync();
+      gatewayPaymentSyncTask = cron.schedule("* * * * *", () => {
+        void runGatewayPaymentSync();
+      });
+      console.log("[Payment Gateway] Deposit confirmation sync scheduled every minute");
+    } catch (error) {
+      console.error("[Payment Gateway] Auto-credit sync disabled:", error);
+    }
+  } else {
+    console.warn("[Payment Gateway] Auto-credit sync disabled: gateway URL or token encryption key is missing");
+  }
 
   // The scrape loop is heavy and can exceed a one-minute timer, so use a 5-minute cadence
   // to avoid repeated missed-execution warnings and overlapping jobs.
@@ -483,6 +515,12 @@ export function stopScheduler() {
     keepAliveTask.stop();
     keepAliveTask = null;
     console.log("[Keep Alive] Stopped");
+  }
+
+  if (gatewayPaymentSyncTask) {
+    gatewayPaymentSyncTask.stop();
+    gatewayPaymentSyncTask = null;
+    console.log("[Payment Gateway] Deposit confirmation sync stopped");
   }
 }
 

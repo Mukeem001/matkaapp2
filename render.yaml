@@ -24,6 +24,8 @@ services:
         value: https://my-own-payment-gateway.onrender.com
       - key: PAY_GATEWAY_API_KEY
         sync: false
+      - key: PAY_GATEWAY_TOKEN_ENCRYPTION_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL

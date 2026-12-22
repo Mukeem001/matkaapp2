@@ -7,6 +7,10 @@ import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, 
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { getTodayDateIST, parseTimeString } from "../lib/date-utils.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
+import {
+  encryptGatewayCheckoutToken,
+  validateGatewayTokenEncryptionKey,
+} from "../lib/payment-gateway.js";
 
 const router: IRouter = Router();
 
@@ -546,7 +550,11 @@ router.get("/user/markets2-results", userAuthMiddleware, async (req: AuthRequest
 
 // Deposits Routes
 const CreateGatewayOrderBody = z.object({
-  amount: z.number().finite().positive(),
+  amount: z.number()
+    .finite()
+    .min(1)
+    .max(1_000_000)
+    .refine((amount) => Math.abs(amount * 100 - Math.round(amount * 100)) < 0.000001),
 });
 
 router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
@@ -558,8 +566,14 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
 
   const gatewayUrl = process.env.PAY_GATEWAY_URL?.trim();
   const apiKey = process.env.PAY_GATEWAY_API_KEY?.trim();
-  if (!gatewayUrl || !apiKey) {
+  if (!gatewayUrl || !apiKey || !process.env.PAY_GATEWAY_TOKEN_ENCRYPTION_KEY) {
     res.status(503).json({ error: "Payment gateway is not configured" });
+    return;
+  }
+  try {
+    validateGatewayTokenEncryptionKey();
+  } catch {
+    res.status(503).json({ error: "Payment gateway encryption key is invalid" });
     return;
   }
 
@@ -590,6 +604,43 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
     );
 
     if (gatewayResponse.status >= 200 && gatewayResponse.status < 300) {
+      const order = gatewayResponse.data as {
+        orderId?: unknown;
+        checkoutToken?: unknown;
+        merchantOrderId?: unknown;
+        baseAmount?: unknown;
+      } | null;
+      if (
+        !order ||
+        typeof order.orderId !== "string" ||
+        !/^[a-f\d]{24}$/i.test(order.orderId) ||
+        typeof order.checkoutToken !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(order.checkoutToken) ||
+        order.merchantOrderId !== merchantOrderId ||
+        Number(order.baseAmount) !== parsed.data.amount
+      ) {
+        console.error("[Payment Gateway] Invalid order response received");
+        res.status(502).json({ error: "Payment gateway returned an invalid order response" });
+        return;
+      }
+
+      try {
+        await db.insert(depositsTable).values({
+          userId: req.userId!,
+          amount: parsed.data.amount.toFixed(2),
+          paymentMethod: "upi",
+          transactionId: merchantOrderId,
+          gatewayMerchantOrderId: merchantOrderId,
+          gatewayOrderId: order.orderId,
+          gatewayCheckoutTokenEncrypted: encryptGatewayCheckoutToken(order.checkoutToken),
+          status: "pending",
+        });
+      } catch (error) {
+        console.error("[Payment Gateway] Could not save pending order:", error);
+        res.status(500).json({ error: "Payment order was created but could not be saved" });
+        return;
+      }
+
       res.status(gatewayResponse.status).json(gatewayResponse.data);
       return;
     }
