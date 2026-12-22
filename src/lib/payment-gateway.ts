@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import axios from "axios";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db, depositsTable, usersTable } from "@workspace/db";
 
 type GatewayCheckoutStatus = {
@@ -73,6 +73,50 @@ export function isConfirmedGatewayOrder(
     amountToCents(order.baseAmount) === amountToCents(depositAmount);
 }
 
+async function markGatewayDepositDuplicateIfAlreadyCredited(depositId: number): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [deposit] = await tx.select()
+      .from(depositsTable)
+      .where(eq(depositsTable.id, depositId))
+      .for("update");
+
+    if (!deposit || deposit.status !== "pending" || !deposit.gatewayMerchantOrderId) {
+      return true;
+    }
+
+    const legacyReferenceCondition = deposit.gatewayOrderId
+      ? or(
+        eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId),
+        eq(depositsTable.transactionId, deposit.gatewayOrderId),
+      )
+      : eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId);
+    const [successfulLegacyDeposit] = await tx.select({ id: depositsTable.id })
+      .from(depositsTable)
+      .where(and(
+        eq(depositsTable.userId, deposit.userId),
+        legacyReferenceCondition,
+        isNull(depositsTable.gatewayMerchantOrderId),
+        eq(depositsTable.status, "success"),
+        ne(depositsTable.id, deposit.id),
+      ))
+      .for("update")
+      .limit(1);
+
+    if (!successfulLegacyDeposit) {
+      return false;
+    }
+
+    await tx.update(depositsTable)
+      .set({ status: "duplicate", processedAt: new Date() })
+      .where(and(
+        eq(depositsTable.id, deposit.id),
+        eq(depositsTable.status, "pending"),
+      ));
+
+    return true;
+  });
+}
+
 async function creditConfirmedDeposit(
   depositId: number,
   gatewayOrder: GatewayCheckoutStatus,
@@ -92,6 +136,60 @@ async function creditConfirmedDeposit(
       amountToCents(deposit.amount) !== amountToCents(gatewayOrder.baseAmount)
     ) {
       throw new Error(`Gateway order does not match pending deposit ${deposit.id}`);
+    }
+
+    const legacyReferenceCondition = deposit.gatewayOrderId
+      ? or(
+        eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId),
+        eq(depositsTable.transactionId, deposit.gatewayOrderId),
+      )
+      : eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId);
+    const matchingLegacyDeposits = await tx.select({
+      id: depositsTable.id,
+      status: depositsTable.status,
+    })
+      .from(depositsTable)
+      .where(and(
+        eq(depositsTable.userId, deposit.userId),
+        legacyReferenceCondition,
+        isNull(depositsTable.gatewayMerchantOrderId),
+        inArray(depositsTable.status, ["pending", "success"]),
+        ne(depositsTable.id, deposit.id),
+      ))
+      .orderBy(depositsTable.id)
+      .for("update");
+
+    if (matchingLegacyDeposits.some((legacyDeposit) => legacyDeposit.status === "success")) {
+      await tx.update(depositsTable)
+        .set({ status: "duplicate", processedAt: new Date() })
+        .where(and(
+          eq(depositsTable.id, deposit.id),
+          eq(depositsTable.status, "pending"),
+        ));
+      const pendingLegacyDepositIds = matchingLegacyDeposits
+        .filter((legacyDeposit) => legacyDeposit.status === "pending")
+        .map((legacyDeposit) => legacyDeposit.id);
+      if (pendingLegacyDepositIds.length > 0) {
+        await tx.update(depositsTable)
+          .set({ status: "duplicate", processedAt: new Date() })
+          .where(and(
+            inArray(depositsTable.id, pendingLegacyDepositIds),
+            eq(depositsTable.status, "pending"),
+          ));
+      }
+      return [];
+    }
+
+    const pendingLegacyDepositIds = matchingLegacyDeposits
+      .filter((legacyDeposit) => legacyDeposit.status === "pending")
+      .map((legacyDeposit) => legacyDeposit.id);
+    if (pendingLegacyDepositIds.length > 0) {
+      await tx.update(depositsTable)
+        .set({ status: "duplicate", processedAt: new Date() })
+        .where(and(
+          inArray(depositsTable.id, pendingLegacyDepositIds),
+          eq(depositsTable.status, "pending"),
+        ));
     }
 
     const [updated] = await tx.update(depositsTable)
@@ -158,6 +256,10 @@ export async function syncConfirmedGatewayDeposits(): Promise<void> {
         !deposit.gatewayOrderId ||
         !deposit.gatewayCheckoutTokenEncrypted
       ) {
+        continue;
+      }
+
+      if (await markGatewayDepositDuplicateIfAlreadyCredited(deposit.id)) {
         continue;
       }
 

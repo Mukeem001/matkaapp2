@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import axios from "axios";
 import { randomUUID } from "node:crypto";
-import { eq, and, desc, count, sql, gte, lt, inArray, isNotNull } from "drizzle-orm";
+import { eq, and, desc, count, sql, gte, lt, inArray, isNotNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
@@ -676,6 +676,19 @@ const CreateDepositBody = z.object({
   screenshotUrl: z.string().optional(),
 });
 
+function formatUserDeposit(deposit: typeof depositsTable.$inferSelect) {
+  return {
+    id: deposit.id,
+    amount: parseFloat(deposit.amount as string),
+    status: deposit.status,
+    paymentMethod: deposit.paymentMethod,
+    transactionId: deposit.transactionId,
+    screenshotUrl: deposit.screenshotUrl,
+    createdAt: deposit.createdAt.toISOString(),
+    processedAt: deposit.processedAt?.toISOString(),
+  };
+}
+
 router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const parsed = CreateDepositBody.safeParse(req.body);
   if (!parsed.success) {
@@ -685,6 +698,27 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
 
   try {
     const userId = req.userId!;
+    const submittedTransactionId = parsed.data.transactionId?.trim();
+    if (submittedTransactionId) {
+      const [existingGatewayDeposit] = await db.select().from(depositsTable)
+        .where(and(
+          eq(depositsTable.userId, userId),
+          or(
+            eq(depositsTable.gatewayMerchantOrderId, submittedTransactionId),
+            eq(depositsTable.gatewayOrderId, submittedTransactionId),
+          ),
+        ))
+        .limit(1);
+
+      if (existingGatewayDeposit) {
+        if (Number(existingGatewayDeposit.amount) !== parsed.data.amount) {
+          console.warn(`[Deposits] Legacy submission amount differed from gateway deposit ${existingGatewayDeposit.id}`);
+        }
+        res.status(200).json({ deposit: formatUserDeposit(existingGatewayDeposit) });
+        return;
+      }
+    }
+
     const hasManualPaymentDetails = Boolean(
       parsed.data.transactionId?.trim() || parsed.data.screenshotUrl?.trim(),
     );
@@ -704,18 +738,7 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
 
       if (recentGatewayDeposits.length === 1) {
         const [existingGatewayDeposit] = recentGatewayDeposits;
-        res.status(200).json({
-          deposit: {
-            id: existingGatewayDeposit.id,
-            amount: parseFloat(existingGatewayDeposit.amount as string),
-            status: existingGatewayDeposit.status,
-            paymentMethod: existingGatewayDeposit.paymentMethod,
-            transactionId: existingGatewayDeposit.transactionId,
-            screenshotUrl: existingGatewayDeposit.screenshotUrl,
-            createdAt: existingGatewayDeposit.createdAt.toISOString(),
-            processedAt: existingGatewayDeposit.processedAt?.toISOString(),
-          },
-        });
+        res.status(200).json({ deposit: formatUserDeposit(existingGatewayDeposit) });
         return;
       }
     }
@@ -732,18 +755,7 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
       })
       .returning();
 
-    res.status(201).json({
-      deposit: {
-        id: deposit.id,
-        amount: parseFloat(deposit.amount as string),
-        status: deposit.status,
-        paymentMethod: deposit.paymentMethod,
-        transactionId: deposit.transactionId,
-        screenshotUrl: deposit.screenshotUrl,
-        createdAt: deposit.createdAt.toISOString(),
-        processedAt: deposit.processedAt?.toISOString(),
-      },
-    });
+    res.status(201).json({ deposit: formatUserDeposit(deposit) });
   } catch (error) {
     console.error("Error creating deposit:", error);
     res.status(500).json({ error: "Failed to create deposit", details: (error as Error).message });
@@ -759,11 +771,17 @@ router.get("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res): 
 
   const [totalResult] = await db.select({ count: count() })
     .from(depositsTable)
-    .where(eq(depositsTable.userId, userId));
+    .where(and(
+      eq(depositsTable.userId, userId),
+      ne(depositsTable.status, "duplicate"),
+    ));
 
   const deposits = await db.select()
     .from(depositsTable)
-    .where(eq(depositsTable.userId, userId))
+    .where(and(
+      eq(depositsTable.userId, userId),
+      ne(depositsTable.status, "duplicate"),
+    ))
     .orderBy(desc(depositsTable.createdAt))
     .limit(limit)
     .offset(offset);
