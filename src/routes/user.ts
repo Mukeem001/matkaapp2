@@ -1,4 +1,6 @@
 import { Router, type IRouter } from "express";
+import axios from "axios";
+import { randomUUID } from "node:crypto";
 import { eq, and, desc, count, sql, gte, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
@@ -543,13 +545,84 @@ router.get("/user/markets2-results", userAuthMiddleware, async (req: AuthRequest
 });
 
 // Deposits Routes
+const CreateGatewayOrderBody = z.object({
+  amount: z.number().finite().positive(),
+});
+
+router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const parsed = CreateGatewayOrderBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid positive amount is required" });
+    return;
+  }
+
+  const gatewayUrl = process.env.PAY_GATEWAY_URL?.trim();
+  const apiKey = process.env.PAY_GATEWAY_API_KEY?.trim();
+  if (!gatewayUrl || !apiKey) {
+    res.status(503).json({ error: "Payment gateway is not configured" });
+    return;
+  }
+
+  let orderUrl: string;
+  try {
+    const baseUrl = new URL(gatewayUrl);
+    if (baseUrl.protocol !== "https:" || baseUrl.username || baseUrl.password) {
+      res.status(503).json({ error: "Payment gateway configuration is invalid" });
+      return;
+    }
+    orderUrl = new URL("/api/merchant/orders", baseUrl).toString();
+  } catch {
+    res.status(503).json({ error: "Payment gateway configuration is invalid" });
+    return;
+  }
+
+  const merchantOrderId = `TXN${Date.now()}-${randomUUID()}`;
+  try {
+    const gatewayResponse = await axios.post(
+      orderUrl,
+      { amount: parsed.data.amount, merchantOrderId },
+      {
+        headers: { "x-api-key": apiKey },
+        timeout: 15_000,
+        maxRedirects: 0,
+        validateStatus: () => true,
+      },
+    );
+
+    if (gatewayResponse.status >= 200 && gatewayResponse.status < 300) {
+      res.status(gatewayResponse.status).json(gatewayResponse.data);
+      return;
+    }
+
+    const responseData = gatewayResponse.data as { error?: unknown; message?: unknown } | null;
+    const message = typeof responseData?.error === "string"
+      ? responseData.error
+      : typeof responseData?.message === "string"
+        ? responseData.message
+        : "Payment gateway rejected the order";
+    res.status(gatewayResponse.status).json({ error: message });
+  } catch (error) {
+    if (axios.isAxiosError(error)) {
+      if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+        res.status(504).json({ error: "Payment gateway request timed out" });
+        return;
+      }
+
+      console.error("[Payment Gateway] Order request failed:", error.code ?? error.message);
+      res.status(502).json({ error: "Unable to reach payment gateway" });
+      return;
+    }
+
+    console.error("[Payment Gateway] Unexpected order request failure:", error);
+    res.status(502).json({ error: "Unable to create payment order" });
+  }
+});
+
 const CreateDepositBody = z.object({
   amount: z.number().positive(),
   paymentMethod: z.string().default("upi"),
   transactionId: z.string().optional(),
   screenshotUrl: z.string().optional(),
-  status: z.string().optional(),
-  upiResponse: z.string().optional(), // UPI gateway response with Status=SUCCESS/FAILURE
 });
 
 router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
@@ -561,57 +634,17 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
 
   try {
     const userId = req.userId!;
-    
-    // Check for auto-approve conditions:
-    // 1. If status field is 'success'
-    // 2. If upiResponse contains 'Status=SUCCESS'
-    let isAutoApprove = parsed.data.status === "success";
-    
-    if (!isAutoApprove && parsed.data.upiResponse) {
-      isAutoApprove = parsed.data.upiResponse.includes("Status=SUCCESS");
-    }
-
-    let deposit: any;
-
-    if (isAutoApprove) {
-      // Auto-approve and update wallet in transaction
-      await db.transaction(async (tx) => {
-        const [newDeposit] = await tx.insert(depositsTable)
-          .values({
-            userId,
-            amount: parsed.data.amount.toString(),
-            paymentMethod: parsed.data.paymentMethod,
-            transactionId: parsed.data.transactionId || null,
-            screenshotUrl: parsed.data.screenshotUrl || null,
-            status: "success",
-            processedAt: new Date(),
-          })
-          .returning();
-        
-        deposit = newDeposit;
-
-        // Update wallet balance
-        const amount = parsed.data.amount;
-        await tx.update(usersTable)
-          .set({ walletBalance: sql`${usersTable.walletBalance} + ${amount}` })
-          .where(eq(usersTable.id, userId));
-      });
-    } else {
-      // Save as pending for admin review
-      const [newDeposit] = await db.insert(depositsTable)
-        .values({
-          userId,
-          amount: parsed.data.amount.toString(),
-          paymentMethod: parsed.data.paymentMethod,
-          transactionId: parsed.data.transactionId || null,
-          screenshotUrl: parsed.data.screenshotUrl || null,
-          status: "pending",
-          processedAt: null,
-        })
-        .returning();
-      
-      deposit = newDeposit;
-    }
+    const [deposit] = await db.insert(depositsTable)
+      .values({
+        userId,
+        amount: parsed.data.amount.toString(),
+        paymentMethod: parsed.data.paymentMethod,
+        transactionId: parsed.data.transactionId || null,
+        screenshotUrl: parsed.data.screenshotUrl || null,
+        status: "pending",
+        processedAt: null,
+      })
+      .returning();
 
     res.status(201).json({
       deposit: {

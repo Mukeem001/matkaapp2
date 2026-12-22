@@ -20,6 +20,10 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: PAY_GATEWAY_URL
+        value: https://my-own-payment-gateway.onrender.com
+      - key: PAY_GATEWAY_API_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
