@@ -22,6 +22,7 @@ let gatewayPaymentSyncInProgress = false;
 let lastMarketStatus: Map<number, boolean> = new Map(); // Track market status changes to detect closures
 const SCHEDULER_INTERVAL_MINUTES = 5;
 const KEEP_ALIVE_INTERVAL_MINUTES = 10;
+const GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS = 10;
 
 async function runGatewayPaymentSync(): Promise<void> {
   if (gatewayPaymentSyncInProgress) return;
@@ -315,10 +316,10 @@ export function startScheduler() {
     try {
       validateGatewayTokenEncryptionKey();
       void runGatewayPaymentSync();
-      gatewayPaymentSyncTask = cron.schedule("* * * * *", () => {
+      gatewayPaymentSyncTask = cron.schedule(`*/${GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS} * * * * *`, () => {
         void runGatewayPaymentSync();
       });
-      console.log("[Payment Gateway] Deposit confirmation sync scheduled every minute");
+      console.log(`[Payment Gateway] Deposit confirmation sync scheduled every ${GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS} seconds`);
     } catch (error) {
       console.error("[Payment Gateway] Auto-credit sync disabled:", error);
     }
