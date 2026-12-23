@@ -17,6 +17,13 @@ import { Loader2, Smartphone, Building, QrCode, Download, Trash2, Plus, FileUp, 
 // If it's not set, we default to local backend.
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
+const isTwoDecimalNumber = (value: number) => Math.abs(value * 100 - Math.round(value * 100)) < 0.000001;
+const instantDepositAmount = z.number()
+  .finite()
+  .min(0.01)
+  .max(1_000_000)
+  .refine(isTwoDecimalNumber, "Use at most two decimal places");
+
 const settingsSchema = z.object({
   appName: z.string().min(1),
   supportPhone: z.string().optional(),
@@ -28,6 +35,16 @@ const settingsSchema = z.object({
   bankAccountNumber: z.string().optional(),
   bankIfscCode: z.string().optional(),
   qrCodeUrl: z.string().optional(),
+  instantDepositMinAmount: instantDepositAmount,
+  instantDepositMaxAmount: instantDepositAmount,
+  instantDepositBonusPercent: z.number()
+    .finite()
+    .min(0)
+    .max(100)
+    .refine(isTwoDecimalNumber, "Use at most two decimal places"),
+}).refine((data) => data.instantDepositMaxAmount >= data.instantDepositMinAmount, {
+  message: "Maximum deposit must be greater than or equal to minimum deposit",
+  path: ["instantDepositMaxAmount"],
 });
 
 type SettingsForm = z.infer<typeof settingsSchema>;
@@ -97,6 +114,12 @@ export default function Settings() {
 
   const form = useForm<SettingsForm>({
     resolver: zodResolver(settingsSchema),
+    defaultValues: {
+      appName: "Matka Admin",
+      instantDepositMinAmount: 10,
+      instantDepositMaxAmount: 99_999,
+      instantDepositBonusPercent: 5,
+    },
   });
 
   const credentialsForm = useForm<CredentialsForm>({
@@ -342,6 +365,9 @@ export default function Settings() {
         bankAccountNumber: settings.bankAccountNumber || "",
         bankIfscCode: settings.bankIfscCode || "",
         qrCodeUrl: settings.qrCodeUrl || "",
+        instantDepositMinAmount: settings.instantDepositMinAmount ?? 10,
+        instantDepositMaxAmount: settings.instantDepositMaxAmount ?? 99_999,
+        instantDepositBonusPercent: settings.instantDepositBonusPercent ?? 5,
       });
     }
     fetchUpiMethods();
@@ -604,6 +630,57 @@ export default function Settings() {
             <div className="space-y-2">
               <Label>Update New Version Link</Label>
               <Input {...form.register("newVersionLink")} className="rounded-xl bg-card" placeholder="https://example.com/latest-version" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-sm border-border/50">
+          <CardHeader className="bg-muted/20 border-b border-border/50">
+            <CardTitle>Instant Deposit</CardTitle>
+            <CardDescription>Set deposit limits and the bonus credited after gateway confirmation.</CardDescription>
+          </CardHeader>
+          <CardContent className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="space-y-2">
+              <Label htmlFor="instant-deposit-min">Minimum Amount (₹)</Label>
+              <Input
+                id="instant-deposit-min"
+                type="number"
+                min="0.01"
+                step="0.01"
+                {...form.register("instantDepositMinAmount", { valueAsNumber: true })}
+              />
+              {form.formState.errors.instantDepositMinAmount && (
+                <p className="text-xs text-destructive">{form.formState.errors.instantDepositMinAmount.message}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="instant-deposit-max">Maximum Amount (₹)</Label>
+              <Input
+                id="instant-deposit-max"
+                type="number"
+                min="0.01"
+                max="1000000"
+                step="0.01"
+                {...form.register("instantDepositMaxAmount", { valueAsNumber: true })}
+              />
+              {form.formState.errors.instantDepositMaxAmount && (
+                <p className="text-xs text-destructive">{form.formState.errors.instantDepositMaxAmount.message}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="instant-deposit-bonus">Bonus (%)</Label>
+              <Input
+                id="instant-deposit-bonus"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                {...form.register("instantDepositBonusPercent", { valueAsNumber: true })}
+              />
+              {form.formState.errors.instantDepositBonusPercent && (
+                <p className="text-xs text-destructive">{form.formState.errors.instantDepositBonusPercent.message}</p>
+              )}
+              <p className="text-xs text-muted-foreground">Bonus is credited to the non-withdrawable bonus balance.</p>
             </div>
           </CardContent>
         </Card>

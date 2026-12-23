@@ -220,6 +220,7 @@ export interface Deposit {
   userId: number;
   userName: string;
   amount: number;
+  bonusAmount: number;
   status: string;
   paymentMethod: string;
   transactionId?: string | null;
@@ -278,6 +279,9 @@ export interface AppSettings {
   bankAccountNumber?: string | null;
   bankIfscCode?: string | null;
   qrCodeUrl?: string | null;
+  instantDepositMinAmount?: number;
+  instantDepositMaxAmount?: number;
+  instantDepositBonusPercent?: number;
 }
 
 export type GetUsersParams = {

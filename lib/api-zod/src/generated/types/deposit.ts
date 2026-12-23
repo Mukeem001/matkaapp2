@@ -11,6 +11,7 @@ export interface Deposit {
   userId: number;
   userName: string;
   amount: number;
+  bonusAmount: number;
   status: string;
   paymentMethod: string;
   transactionId?: string | null;

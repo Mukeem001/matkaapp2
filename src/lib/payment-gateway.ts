@@ -61,6 +61,21 @@ function amountToCents(value: unknown): number | null {
   return Math.abs(amount * 100 - cents) < 0.000001 ? cents : null;
 }
 
+export function calculateInstantDepositBonusAmount(amount: number, bonusPercent: number): string {
+  const amountCents = amountToCents(amount);
+  if (
+    amountCents === null ||
+    !Number.isFinite(bonusPercent) ||
+    bonusPercent < 0 ||
+    bonusPercent > 100
+  ) {
+    throw new RangeError("Invalid instant deposit amount or bonus percentage");
+  }
+
+  const bonusCents = Math.round(amountCents * bonusPercent / 100);
+  return (bonusCents / 100).toFixed(2);
+}
+
 export function isConfirmedGatewayOrder(
   order: GatewayCheckoutStatus,
   merchantOrderId: string,
@@ -71,50 +86,6 @@ export function isConfirmedGatewayOrder(
     order.canFulfill === true &&
     order.merchantOrderId === merchantOrderId &&
     amountToCents(order.baseAmount) === amountToCents(depositAmount);
-}
-
-async function markGatewayDepositDuplicateIfAlreadyCredited(depositId: number): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const [deposit] = await tx.select()
-      .from(depositsTable)
-      .where(eq(depositsTable.id, depositId))
-      .for("update");
-
-    if (!deposit || deposit.status !== "pending" || !deposit.gatewayMerchantOrderId) {
-      return true;
-    }
-
-    const legacyReferenceCondition = deposit.gatewayOrderId
-      ? or(
-        eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId),
-        eq(depositsTable.transactionId, deposit.gatewayOrderId),
-      )
-      : eq(depositsTable.transactionId, deposit.gatewayMerchantOrderId);
-    const [successfulLegacyDeposit] = await tx.select({ id: depositsTable.id })
-      .from(depositsTable)
-      .where(and(
-        eq(depositsTable.userId, deposit.userId),
-        legacyReferenceCondition,
-        isNull(depositsTable.gatewayMerchantOrderId),
-        eq(depositsTable.status, "success"),
-        ne(depositsTable.id, deposit.id),
-      ))
-      .for("update")
-      .limit(1);
-
-    if (!successfulLegacyDeposit) {
-      return false;
-    }
-
-    await tx.update(depositsTable)
-      .set({ status: "duplicate", processedAt: new Date() })
-      .where(and(
-        eq(depositsTable.id, deposit.id),
-        eq(depositsTable.status, "pending"),
-      ));
-
-    return true;
-  });
 }
 
 async function creditConfirmedDeposit(
@@ -160,6 +131,16 @@ async function creditConfirmedDeposit(
       .for("update");
 
     if (matchingLegacyDeposits.some((legacyDeposit) => legacyDeposit.status === "success")) {
+      const [updatedUser] = await tx.update(usersTable)
+        .set({
+          bonusBalance: sql`${usersTable.bonusBalance} + ${deposit.bonusAmount}`,
+        })
+        .where(eq(usersTable.id, deposit.userId))
+        .returning({ id: usersTable.id });
+      if (!updatedUser) {
+        throw new Error(`User ${deposit.userId} for deposit ${deposit.id} was not found`);
+      }
+
       await tx.update(depositsTable)
         .set({ status: "duplicate", processedAt: new Date() })
         .where(and(
@@ -205,7 +186,10 @@ async function creditConfirmedDeposit(
     }
 
     const [updatedUser] = await tx.update(usersTable)
-      .set({ walletBalance: sql`${usersTable.walletBalance} + ${deposit.amount}` })
+      .set({
+        walletBalance: sql`${usersTable.walletBalance} + ${deposit.amount}`,
+        bonusBalance: sql`${usersTable.bonusBalance} + ${deposit.bonusAmount}`,
+      })
       .where(eq(usersTable.id, deposit.userId))
       .returning({ id: usersTable.id });
 
@@ -256,10 +240,6 @@ export async function syncConfirmedGatewayDeposits(): Promise<void> {
         !deposit.gatewayOrderId ||
         !deposit.gatewayCheckoutTokenEncrypted
       ) {
-        continue;
-      }
-
-      if (await markGatewayDepositDuplicateIfAlreadyCredited(deposit.id)) {
         continue;
       }
 

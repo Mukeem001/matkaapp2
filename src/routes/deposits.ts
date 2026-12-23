@@ -12,6 +12,7 @@ const formatDeposit = (d: typeof depositsTable.$inferSelect, userName: string) =
   userId: d.userId,
   userName,
   amount: parseFloat(d.amount as string),
+  bonusAmount: Number(d.bonusAmount),
   status: d.status,
   paymentMethod: d.paymentMethod,
   transactionId: d.transactionId,
@@ -86,6 +87,7 @@ router.get("/deposits", authMiddleware, async (req, res): Promise<void> => {
       userId: depositsTable.userId,
       userName: usersTable.name,
       amount: depositsTable.amount,
+      bonusAmount: depositsTable.bonusAmount,
       status: depositsTable.status,
       paymentMethod: depositsTable.paymentMethod,
       transactionId: depositsTable.transactionId,
@@ -138,7 +140,10 @@ router.post("/deposits/:id/approve", authMiddleware, async (req, res): Promise<v
       }
 
       const [user] = await tx.update(usersTable)
-        .set({ walletBalance: sql`${usersTable.walletBalance} + ${deposit.amount}` })
+        .set({
+          walletBalance: sql`${usersTable.walletBalance} + ${deposit.amount}`,
+          bonusBalance: sql`${usersTable.bonusBalance} + ${deposit.bonusAmount}`,
+        })
         .where(eq(usersTable.id, deposit.userId))
         .returning();
       if (!user) {

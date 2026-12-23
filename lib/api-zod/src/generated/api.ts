@@ -673,7 +673,10 @@ export const GetSettingsResponse = zod.object({
   "bankName": zod.string().nullish(),
   "bankAccountNumber": zod.string().nullish(),
   "bankIfscCode": zod.string().nullish(),
-  "qrCodeUrl": zod.string().nullish()
+  "qrCodeUrl": zod.string().nullish(),
+  "instantDepositMinAmount": zod.number().optional(),
+  "instantDepositMaxAmount": zod.number().optional(),
+  "instantDepositBonusPercent": zod.number().optional()
 })
 
 
@@ -691,7 +694,10 @@ export const UpdateSettingsBody = zod.object({
   "bankName": zod.string().nullish(),
   "bankAccountNumber": zod.string().nullish(),
   "bankIfscCode": zod.string().nullish(),
-  "qrCodeUrl": zod.string().nullish()
+  "qrCodeUrl": zod.string().nullish(),
+  "instantDepositMinAmount": zod.number().optional(),
+  "instantDepositMaxAmount": zod.number().optional(),
+  "instantDepositBonusPercent": zod.number().optional()
 })
 
 export const UpdateSettingsResponse = zod.object({
@@ -705,7 +711,10 @@ export const UpdateSettingsResponse = zod.object({
   "bankName": zod.string().nullish(),
   "bankAccountNumber": zod.string().nullish(),
   "bankIfscCode": zod.string().nullish(),
-  "qrCodeUrl": zod.string().nullish()
+  "qrCodeUrl": zod.string().nullish(),
+  "instantDepositMinAmount": zod.number().optional(),
+  "instantDepositMaxAmount": zod.number().optional(),
+  "instantDepositBonusPercent": zod.number().optional()
 })
 
 

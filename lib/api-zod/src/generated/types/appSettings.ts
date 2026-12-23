@@ -18,4 +18,7 @@ export interface AppSettings {
   bankAccountNumber?: string | null;
   bankIfscCode?: string | null;
   qrCodeUrl?: string | null;
+  instantDepositMinAmount?: number;
+  instantDepositMaxAmount?: number;
+  instantDepositBonusPercent?: number;
 }

@@ -8,6 +8,7 @@ import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { getTodayDateIST, parseTimeString } from "../lib/date-utils.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
 import {
+  calculateInstantDepositBonusAmount,
   encryptGatewayCheckoutToken,
   validateGatewayTokenEncryptionKey,
 } from "../lib/payment-gateway.js";
@@ -552,15 +553,56 @@ router.get("/user/markets2-results", userAuthMiddleware, async (req: AuthRequest
 const CreateGatewayOrderBody = z.object({
   amount: z.number()
     .finite()
-    .min(1)
-    .max(1_000_000)
+    .positive()
     .refine((amount) => Math.abs(amount * 100 - Math.round(amount * 100)) < 0.000001),
 });
 
 router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const parsed = CreateGatewayOrderBody.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "A valid positive amount is required" });
+    res.status(400).json({ error: "A positive amount with at most two decimal places is required" });
+    return;
+  }
+
+  let depositSettings: Pick<
+    typeof settingsTable.$inferSelect,
+    "instantDepositMinAmount" | "instantDepositMaxAmount" | "instantDepositBonusPercent"
+  > | undefined;
+  try {
+    [depositSettings] = await db.select({
+      instantDepositMinAmount: settingsTable.instantDepositMinAmount,
+      instantDepositMaxAmount: settingsTable.instantDepositMaxAmount,
+      instantDepositBonusPercent: settingsTable.instantDepositBonusPercent,
+    }).from(settingsTable).limit(1);
+  } catch (error) {
+    console.error("[Payment Gateway] Could not load instant deposit settings:", error);
+    res.status(500).json({ error: "Unable to load deposit settings" });
+    return;
+  }
+
+  const minAmount = Number(depositSettings?.instantDepositMinAmount ?? 10);
+  const maxAmount = Number(depositSettings?.instantDepositMaxAmount ?? 99_999);
+  const bonusPercent = Number(depositSettings?.instantDepositBonusPercent ?? 5);
+  if (
+    !Number.isFinite(minAmount) ||
+    !Number.isFinite(maxAmount) ||
+    !Number.isFinite(bonusPercent) ||
+    minAmount <= 0 ||
+    maxAmount < minAmount ||
+    maxAmount > 1_000_000 ||
+    bonusPercent < 0 ||
+    bonusPercent > 100
+  ) {
+    console.error("[Payment Gateway] Instant deposit settings are invalid");
+    res.status(503).json({ error: "Instant deposit settings are invalid" });
+    return;
+  }
+  if (parsed.data.amount < minAmount || parsed.data.amount > maxAmount) {
+    res.status(400).json({
+      error: `Deposit amount must be between ₹${minAmount.toFixed(2)} and ₹${maxAmount.toFixed(2)}`,
+      minAmount,
+      maxAmount,
+    });
     return;
   }
 
@@ -591,6 +633,7 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
   }
 
   const merchantOrderId = `TXN${Date.now()}-${randomUUID()}`;
+  const bonusAmount = calculateInstantDepositBonusAmount(parsed.data.amount, bonusPercent);
   try {
     const gatewayResponse = await axios.post(
       orderUrl,
@@ -628,6 +671,7 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
         await db.insert(depositsTable).values({
           userId: req.userId!,
           amount: parsed.data.amount.toFixed(2),
+          bonusAmount,
           paymentMethod: "upi",
           transactionId: merchantOrderId,
           gatewayMerchantOrderId: merchantOrderId,
@@ -680,6 +724,7 @@ function formatUserDeposit(deposit: typeof depositsTable.$inferSelect) {
   return {
     id: deposit.id,
     amount: parseFloat(deposit.amount as string),
+    bonusAmount: Number(deposit.bonusAmount),
     status: deposit.status,
     paymentMethod: deposit.paymentMethod,
     transactionId: deposit.transactionId,
@@ -790,6 +835,7 @@ router.get("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res): 
     deposits: deposits.map(deposit => ({
       id: deposit.id,
       amount: parseFloat(deposit.amount as string),
+      bonusAmount: Number(deposit.bonusAmount),
       status: deposit.status,
       paymentMethod: deposit.paymentMethod,
       transactionId: deposit.transactionId,

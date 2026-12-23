@@ -17,6 +17,9 @@ export const settingsTable = pgTable("settings", {
   qrCodeUrl: text("qr_code_url"),
   referralBonusAmount: numeric("referral_bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
   referralJoiningBonusAmount: numeric("referral_joining_bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  instantDepositMinAmount: numeric("instant_deposit_min_amount", { precision: 12, scale: 2 }).notNull().default("10.00"),
+  instantDepositMaxAmount: numeric("instant_deposit_max_amount", { precision: 12, scale: 2 }).notNull().default("99999.00"),
+  instantDepositBonusPercent: numeric("instant_deposit_bonus_percent", { precision: 5, scale: 2 }).notNull().default("5.00"),
 });
 
 export const insertSettingsSchema = createInsertSchema(settingsTable).omit({ id: true });

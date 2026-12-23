@@ -11,6 +11,7 @@ export const depositsTable = pgTable("deposits", {
   paymentMethod: text("payment_method").notNull().default("upi"),
   transactionId: text("transaction_id"),
   screenshotUrl: text("screenshot_url"),
+  bonusAmount: numeric("bonus_amount", { precision: 12, scale: 2 }).notNull().default("0"),
   gatewayMerchantOrderId: text("gateway_merchant_order_id"),
   gatewayOrderId: text("gateway_order_id"),
   gatewayCheckoutTokenEncrypted: text("gateway_checkout_token_encrypted"),
