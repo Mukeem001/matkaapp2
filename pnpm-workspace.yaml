@@ -8,3 +8,7 @@ packages:
 allowBuilds:
   esbuild: true
   puppeteer: false
+minimumReleaseAgeExclude:
+  - vite@8.4.6
+overrides:
+  postcss-selector-parser: ^6.1.6
