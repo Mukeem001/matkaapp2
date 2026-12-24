@@ -7,6 +7,7 @@ import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, 
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { getTodayDateIST, parseTimeString } from "../lib/date-utils.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
+import { notifyGatewayDepositCreated } from "../lib/scheduler.js";
 import {
   calculateInstantDepositBonusAmount,
   encryptGatewayCheckoutToken,
@@ -679,6 +680,7 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
           gatewayCheckoutTokenEncrypted: encryptGatewayCheckoutToken(order.checkoutToken),
           status: "pending",
         });
+        notifyGatewayDepositCreated();
       } catch (error) {
         console.error("[Payment Gateway] Could not save pending order:", error);
         res.status(500).json({ error: "Payment order was created but could not be saved" });

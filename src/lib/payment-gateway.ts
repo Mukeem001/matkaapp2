@@ -203,10 +203,10 @@ async function creditConfirmedDeposit(
   return updatedDepositId !== undefined;
 }
 
-export async function syncConfirmedGatewayDeposits(): Promise<void> {
+export async function syncConfirmedGatewayDeposits(): Promise<boolean> {
   const gatewayUrl = process.env.PAY_GATEWAY_URL?.trim();
   if (!gatewayUrl || !process.env.PAY_GATEWAY_TOKEN_ENCRYPTION_KEY) {
-    return;
+    return false;
   }
 
   validateGatewayTokenEncryptionKey();
@@ -292,4 +292,6 @@ export async function syncConfirmedGatewayDeposits(): Promise<void> {
       console.error(`[Payment Gateway] Could not sync deposit ${deposit.id}: ${details}`);
     }
   }
+
+  return pendingDeposits.length > 0;
 }

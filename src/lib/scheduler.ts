@@ -13,26 +13,57 @@ import {
 let schedulerTask: cron.ScheduledTask | null = null;
 let midnightResetTask: cron.ScheduledTask | null = null;
 let keepAliveTask: cron.ScheduledTask | null = null;
-let gatewayPaymentSyncTask: cron.ScheduledTask | null = null;
+let gatewayPaymentSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRunAt: Date | null = null;
 let lastMidnightResetDate: string | null = null;  // Track last reset date (YYYY-MM-DD)
 let isRunning = false;
 let keepAlivePingInProgress = false;
 let gatewayPaymentSyncInProgress = false;
+let gatewayPaymentSyncEnabled = false;
+let gatewayPaymentSyncWakeRequested = false;
 let lastMarketStatus: Map<number, boolean> = new Map(); // Track market status changes to detect closures
 const SCHEDULER_INTERVAL_MINUTES = 5;
 const KEEP_ALIVE_INTERVAL_MINUTES = 10;
-const GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS = 10;
+const GATEWAY_ACTIVE_SYNC_INTERVAL_MS = 10_000;
+const GATEWAY_IDLE_SYNC_INTERVAL_MS = 5 * 60_000;
+
+function scheduleGatewayPaymentSync(delayMs: number): void {
+  if (!gatewayPaymentSyncEnabled) return;
+  if (gatewayPaymentSyncTimer) clearTimeout(gatewayPaymentSyncTimer);
+  gatewayPaymentSyncTimer = setTimeout(() => {
+    gatewayPaymentSyncTimer = null;
+    void runGatewayPaymentSync();
+  }, delayMs);
+}
+
+export function notifyGatewayDepositCreated(): void {
+  if (!gatewayPaymentSyncEnabled) return;
+  if (gatewayPaymentSyncInProgress) {
+    gatewayPaymentSyncWakeRequested = true;
+    return;
+  }
+  scheduleGatewayPaymentSync(GATEWAY_ACTIVE_SYNC_INTERVAL_MS);
+}
 
 async function runGatewayPaymentSync(): Promise<void> {
-  if (gatewayPaymentSyncInProgress) return;
+  if (gatewayPaymentSyncInProgress) {
+    gatewayPaymentSyncWakeRequested = true;
+    return;
+  }
   gatewayPaymentSyncInProgress = true;
+  let hasPendingDeposits = false;
   try {
-    await syncConfirmedGatewayDeposits();
+    hasPendingDeposits = await syncConfirmedGatewayDeposits();
   } catch (error) {
-    console.error("[Payment Gateway] Scheduled sync failed:", error);
+    console.error("[Payment Gateway] Deposit sync failed:", error);
+    hasPendingDeposits = true;
   } finally {
     gatewayPaymentSyncInProgress = false;
+    const shouldSyncSoon = hasPendingDeposits || gatewayPaymentSyncWakeRequested;
+    gatewayPaymentSyncWakeRequested = false;
+    scheduleGatewayPaymentSync(
+      shouldSyncSoon ? GATEWAY_ACTIVE_SYNC_INTERVAL_MS : GATEWAY_IDLE_SYNC_INTERVAL_MS,
+    );
   }
 }
 
@@ -315,15 +346,14 @@ export function startScheduler() {
   if (process.env.PAY_GATEWAY_URL && process.env.PAY_GATEWAY_TOKEN_ENCRYPTION_KEY) {
     try {
       validateGatewayTokenEncryptionKey();
-      void runGatewayPaymentSync();
-      gatewayPaymentSyncTask = cron.schedule(`*/${GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS} * * * * *`, () => {
-        void runGatewayPaymentSync();
-      });
-      console.log(`[Payment Gateway] Deposit confirmation sync scheduled every ${GATEWAY_PAYMENT_SYNC_INTERVAL_SECONDS} seconds`);
+      gatewayPaymentSyncEnabled = true;
+      scheduleGatewayPaymentSync(0);
+      console.log("[Payment Gateway] Deposit sync: every 10 seconds while pending, every 5 minutes while idle");
     } catch (error) {
       console.error("[Payment Gateway] Auto-credit sync disabled:", error);
     }
   } else {
+    gatewayPaymentSyncEnabled = false;
     console.warn("[Payment Gateway] Auto-credit sync disabled: gateway URL or token encryption key is missing");
   }
 
@@ -518,9 +548,11 @@ export function stopScheduler() {
     console.log("[Keep Alive] Stopped");
   }
 
-  if (gatewayPaymentSyncTask) {
-    gatewayPaymentSyncTask.stop();
-    gatewayPaymentSyncTask = null;
+  gatewayPaymentSyncEnabled = false;
+  gatewayPaymentSyncWakeRequested = false;
+  if (gatewayPaymentSyncTimer) {
+    clearTimeout(gatewayPaymentSyncTimer);
+    gatewayPaymentSyncTimer = null;
     console.log("[Payment Gateway] Deposit confirmation sync stopped");
   }
 }
