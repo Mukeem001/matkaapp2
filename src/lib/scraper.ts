@@ -25,6 +25,20 @@ const logM2 = (msg: string) => console.log(`[M2] ${msg}`);
 const warnM2 = (msg: string) => console.warn(`[M2] WARN: ${msg}`);
 const errorM2 = (msg: string) => console.error(`[M2] ERROR: ${msg}`);
 
+function getDpBossResultsUrl(): string {
+  const sourceUrl = process.env.DPBOSS_RESULTS_URL?.trim();
+  if (!sourceUrl) {
+    throw new Error("DPBOSS_RESULTS_URL environment variable is required");
+  }
+
+  const parsedUrl = new URL(sourceUrl);
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error("DPBOSS_RESULTS_URL must use HTTP or HTTPS");
+  }
+
+  return sourceUrl;
+}
+
 const CHROME_ARGS = [
   "--no-sandbox",
   "--disable-setuid-sandbox",
@@ -463,9 +477,10 @@ export async function scrapeDpBossTax(
   marketName: string,
   opts?: { forceProxy?: boolean; allowFinalResult?: boolean }
 ): Promise<DpBossScrapedResult> {
+  const sourceUrl = getDpBossResultsUrl();
   try {
-    logM1(`Scraping dpboss.tax for: "${marketName}"`);
-    const response = await fetchUrl("https://dpboss.tax/", opts);
+    logM1(`Scraping ${sourceUrl} for: "${marketName}"`);
+    const response = await fetchUrl(sourceUrl, opts);
     const $ = cheerio.load(response.data);
     const target = normalizeDpBossMarketName(marketName);
 
@@ -518,7 +533,7 @@ export async function scrapeDpBossTax(
     return {};
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    errorM1(`Error fetching dpboss.tax for ${marketName}: ${errorMsg}`);
+    errorM1(`Error fetching ${sourceUrl} for ${marketName}: ${errorMsg}`);
     return {};
   }
 }
@@ -992,8 +1007,10 @@ export async function fetchAndUpdateMarketResult(
 
   const marketIsClosed = isMarketClosed(market.closeTime);
   let scraped: DpBossScrapedResult = {};
+  let sourceUrl = process.env.DPBOSS_RESULTS_URL?.trim() || "not-configured";
 
   try {
+    sourceUrl = getDpBossResultsUrl();
     // Market 1 uses DPBoss as its single result source.
     scraped = await scrapeDpBossTax(market.name, {
       allowFinalResult: marketIsClosed,
@@ -1005,7 +1022,7 @@ export async function fetchAndUpdateMarketResult(
     await db.insert(scraperLogsTable).values({
       marketId: market.id,
       marketName: market.name,
-      sourceUrl: "https://dpboss.tax/",
+      sourceUrl,
       success: false,
       errorMessage,
     });
@@ -1106,7 +1123,7 @@ export async function fetchAndUpdateMarketResult(
   await db.insert(scraperLogsTable).values({
     marketId: market.id,
     marketName: market.name,
-    sourceUrl: "https://dpboss.tax/",
+    sourceUrl,
     success: true,
     openResult: cleanedOpen,
     closeResult: cleanedClose,
