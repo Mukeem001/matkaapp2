@@ -5,6 +5,7 @@ import { startScheduler } from "./lib/scheduler.js";
 import { db, apkFilesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import path from "path";
+import { getAllowedCorsOrigins, isCorsOriginAllowed } from "./lib/cors-config.js";
 
 const app: Express = express();
 app.set("trust proxy", 1);
@@ -14,28 +15,10 @@ const landingPageDirectory = path.resolve(process.cwd(), "landing-page");
 app.use((req, res, next) => {
   res.header('X-Content-Type-Options', 'nosniff');
   res.header('X-Frame-Options', 'DENY');
-  
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
   return next();
 });
 
-// ✅ CORS Configuration for production
-const allowedOrigins = [
-  process.env.FRONTEND_URL || 'http://localhost:5173',
-  process.env.FRONTEND_URL_WWW,
-  process.env.HOSTINGER_URL, // Hostinger admin panel URL
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:5175',
-  'http://localhost:5176',
-  'http://localhost:5177',
-  'http://localhost:5178',
-  'http://localhost:3000',
-  'http://localhost:4000',
-  'https://kalyan-matka.online', // Add your Hostinger domain
-].filter(Boolean);
+const allowedOrigins = getAllowedCorsOrigins(process.env);
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -45,16 +28,7 @@ app.use(cors({
       return;
     }
     
-    // In development, allow all localhost origins
-    if (process.env.NODE_ENV !== 'production') {
-      if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
-        callback(null, true);
-        return;
-      }
-    }
-    
-    // In production, check against whitelist OR allow same-domain requests
-    if (allowedOrigins.includes(origin) || origin.includes('localhost')) {
+    if (isCorsOriginAllowed(origin, allowedOrigins, process.env.NODE_ENV === "production")) {
       callback(null, true);
       return;
     }
