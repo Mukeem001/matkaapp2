@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import type { User } from "@workspace/api-client-react";
+import { toIsoDateBoundary } from "@/lib/date-filter-utils";
 
 const walletSchema = z.object({
   walletBalance: z.coerce.number().min(0, "Balance cannot be negative"),
@@ -45,6 +46,10 @@ export default function Users() {
   const [notificationDialog, setNotificationDialog] = useState<User | null>(null);
   const [notificationMessage, setNotificationMessage] = useState("");
   const [sendingNotification, setSendingNotification] = useState(false);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, dateFilterType, customDateFrom, customDateTo, showOnlyWithBalance]);
   
   // Fetch user stats and transaction history when viewing user changes
   useEffect(() => {
@@ -52,7 +57,7 @@ export default function Users() {
       setStatsLoading(true);
       setTransactionLoading(true);
       setHistoryCurrentPage(1);
-      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+      const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:3000');
       
       // Fetch stats
       fetch(`${apiUrl}/api/users/${viewingUser.id}/stats`, {
@@ -164,8 +169,8 @@ export default function Users() {
   if (dateFilterType && dateFilterType !== 'custom') {
     queryParams.joinedType = dateFilterType;
   } else if (dateFilterType === 'custom') {
-    if (customDateFrom) queryParams.joinedAfter = new Date(customDateFrom).toISOString();
-    if (customDateTo) queryParams.joinedBefore = new Date(customDateTo).toISOString();
+    if (customDateFrom) queryParams.joinedAfter = toIsoDateBoundary(customDateFrom, "start");
+    if (customDateTo) queryParams.joinedBefore = toIsoDateBoundary(customDateTo, "end");
   }
   
   const { data, isLoading } = useGetUsers(queryParams);
@@ -203,7 +208,7 @@ export default function Users() {
     
     setIsDeleting(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+      const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:3000');
       const userId = typeof deleteDialog.id === 'string' ? parseInt(deleteDialog.id, 10) : deleteDialog.id;
       
       console.log(`[Delete User] Attempting to delete user ${deleteDialog.id} (${deleteDialog.name}) from endpoint: ${apiUrl}/api/users/${userId}`);
@@ -386,7 +391,7 @@ export default function Users() {
               <TableRow>
                 <TableHead className="pl-6">User Info</TableHead>
                 <TableHead>Contact</TableHead>
-                <TableHead className="text-right">Cash / Bonus Balance</TableHead>
+                <TableHead className="text-right">Wallet Balance</TableHead>
                 <TableHead className="text-center">Status</TableHead>
                 <TableHead className="text-right pr-6">Actions</TableHead>
               </TableRow>
@@ -409,9 +414,6 @@ export default function Users() {
                     <TableCell className="text-right">
                       <div className="font-mono font-bold text-emerald-600 bg-emerald-50 w-max ml-auto px-3 py-1 rounded-md border border-emerald-100">
                         ₹{(user.walletBalance ?? 0).toLocaleString()}
-                      </div>
-                      <div className="mt-1 text-xs text-muted-foreground">
-                        Bonus: ₹{(user.bonusBalance ?? 0).toLocaleString()} (non-withdrawable)
                       </div>
                     </TableCell>
                     <TableCell className="text-center">
@@ -491,13 +493,8 @@ export default function Users() {
                       </div>
 
                       <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-100">
-                        <p className="text-xs font-medium text-muted-foreground mb-1">Cash Wallet</p>
+                        <p className="text-xs font-medium text-muted-foreground mb-1">Wallet Balance</p>
                         <p className="font-mono font-bold text-emerald-600">₹{(user.walletBalance ?? 0).toLocaleString()}</p>
-                      </div>
-
-                      <div className="bg-purple-50 p-3 rounded-lg border border-purple-100">
-                        <p className="text-xs font-medium text-muted-foreground mb-1">Bonus Balance (non-withdrawable)</p>
-                        <p className="font-mono font-bold text-purple-700">₹{(user.bonusBalance ?? 0).toLocaleString()}</p>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 pt-2">
@@ -557,11 +554,11 @@ export default function Users() {
 
       {/* Pagination Controls */}
       {!isLoading && (data?.total ?? 0) > 0 && (
-        <div className="flex items-center justify-between pt-6">
-          <div className="text-sm text-muted-foreground">
+        <div className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs sm:text-sm text-muted-foreground">
             Showing <span className="font-semibold">{((currentPage - 1) * pageSize) + 1}</span> to <span className="font-semibold">{Math.min(currentPage * pageSize, data?.total ?? 0)}</span> of <span className="font-semibold">{data?.total ?? 0}</span> users
           </div>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 self-end sm:self-auto">
             <Button
               variant="outline"
               size="sm"
@@ -708,13 +705,8 @@ export default function Users() {
 
               {/* Wallet Info */}
               <div className="space-y-3 p-4 bg-emerald-50 rounded-lg border border-emerald-200">
-                <h3 className="font-semibold text-sm flex items-center gap-2">💰 Cash Wallet</h3>
+                <h3 className="font-semibold text-sm flex items-center gap-2">💰 Wallet Balance</h3>
                 <p className="text-2xl font-bold text-emerald-600">₹{(viewingUser.walletBalance ?? 0).toLocaleString()}</p>
-              </div>
-
-              <div className="space-y-3 p-4 bg-purple-50 rounded-lg border border-purple-200">
-                <h3 className="font-semibold text-sm">🎁 Bonus Balance (non-withdrawable)</h3>
-                <p className="text-2xl font-bold text-purple-700">₹{(viewingUser.bonusBalance ?? 0).toLocaleString()}</p>
               </div>
 
               {/* Stats Grid */}
@@ -1024,7 +1016,7 @@ export default function Users() {
 
                   setSendingNotification(true);
                   try {
-                    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+                    const apiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:3000');
                     const response = await fetch(`${apiUrl}/api/notifications/send`, {
                       method: 'POST',
                       headers: {

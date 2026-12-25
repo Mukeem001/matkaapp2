@@ -389,12 +389,12 @@ export function startScheduler() {
       for (const market of markets) {
         const wasActive = lastMarketStatus.get(market.id);
         const isNowActive = market.isActive;
-        
+
         if (wasActive === true && isNowActive === false) {
           console.log(`[Scheduler] 🔴 Market just closed: ${market.name} - fetching results immediately`);
           justClosedMarkets.push(market);
         }
-        
+
         lastMarketStatus.set(market.id, isNowActive);
       }
 
@@ -428,13 +428,13 @@ export function startScheduler() {
       const closedMarkets = await db.select().from(marketsTable)
         .where(eq(marketsTable.isActive, false))
         .where(eq(marketsTable.autoUpdate, true));
-      
+
       console.log(`[Scheduler] 🔍 Total CLOSED markets in DB: ${closedMarkets.length}`);
-      
+
       if (closedMarkets.length > 0) {
         const todayDate = getTodayDateIST();
         console.log(`[Scheduler] 📅 Today's date: ${todayDate}`);
-        
+
         const todayResults = await db.select({
           marketId: resultsTable.marketId,
           resultDate: resultsTable.resultDate,
@@ -444,24 +444,24 @@ export function startScheduler() {
         })
           .from(resultsTable)
           .where(eq(resultsTable.resultDate, todayDate));
-          
+
         const validTodayResultMarketIds = new Set(
           todayResults
             .filter(r => !hasPlaceholderResultRow(r))
             .map(r => r.marketId)
         );
         const marketsNeedingResults = closedMarkets.filter(m => hasMarketClosedForResult(m) && !validTodayResultMarketIds.has(m.id));
-          
+
         marketsNeedingResults.forEach(market => {
           console.log(`[Scheduler] ├─ ${market.name} (ID: ${market.id}): Has result = false`);
         });
-        
+
         if (marketsNeedingResults.length > 0) {
           console.log(`\n[Scheduler] 🔒 CLOSED MARKETS1 - Fetching ${marketsNeedingResults.length} market(s) missing results...\n`);
           const closedResults = await Promise.allSettled(
             marketsNeedingResults.map(market => fetchAndUpdateMarketResult(market.id))
           );
-          
+
           closedResults.forEach((result, i) => {
             const market = marketsNeedingResults[i];
             if (result.status === "fulfilled") {

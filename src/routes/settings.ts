@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, settingsTable } from "@workspace/db";
 import { UpdateSettingsBody } from "@workspace/api-zod";
-import { authMiddleware, userAuthMiddleware } from "../middlewares/auth.js";
+import { authMiddleware } from "../middlewares/auth.js";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -99,8 +99,6 @@ router.put("/settings", authMiddleware, async (req, res): Promise<void> => {
   const maxAmount = body.data.instantDepositMaxAmount ?? Number(settings.instantDepositMaxAmount);
   const bonusPercent = body.data.instantDepositBonusPercent ?? Number(settings.instantDepositBonusPercent);
   if (
-    !Number.isFinite(minAmount) ||
-    !Number.isFinite(maxAmount) ||
     !Number.isFinite(bonusPercent) ||
     !isValidMoneyAmount(minAmount) ||
     !isValidMoneyAmount(maxAmount) ||
@@ -117,21 +115,24 @@ router.put("/settings", authMiddleware, async (req, res): Promise<void> => {
     return;
   }
 
-  const [updated] = await db.update(settingsTable)
-    .set({
-      ...body.data,
-      ...(body.data.instantDepositMinAmount !== undefined
-        ? { instantDepositMinAmount: minAmount.toFixed(2) }
-        : {}),
-      ...(body.data.instantDepositMaxAmount !== undefined
-        ? { instantDepositMaxAmount: maxAmount.toFixed(2) }
-        : {}),
-      ...(body.data.instantDepositBonusPercent !== undefined
-        ? { instantDepositBonusPercent: bonusPercent.toFixed(2) }
-        : {}),
-    })
-    .where(eq(settingsTable.id, settings.id))
-    .returning();
+  const {
+    instantDepositMinAmount,
+    instantDepositMaxAmount,
+    instantDepositBonusPercent,
+    ...settingsUpdate
+  } = body.data;
+  const [updated] = await db.update(settingsTable).set({
+    ...settingsUpdate,
+    ...(instantDepositMinAmount !== undefined
+      ? { instantDepositMinAmount: minAmount.toFixed(2) }
+      : {}),
+    ...(instantDepositMaxAmount !== undefined
+      ? { instantDepositMaxAmount: maxAmount.toFixed(2) }
+      : {}),
+    ...(instantDepositBonusPercent !== undefined
+      ? { instantDepositBonusPercent: bonusPercent.toFixed(2) }
+      : {}),
+  }).returning();
   res.json({
     appName: updated.appName,
     logoUrl: updated.logoUrl,
@@ -147,30 +148,6 @@ router.put("/settings", authMiddleware, async (req, res): Promise<void> => {
     instantDepositMinAmount: Number(updated.instantDepositMinAmount),
     instantDepositMaxAmount: Number(updated.instantDepositMaxAmount),
     instantDepositBonusPercent: Number(updated.instantDepositBonusPercent),
-  });
-});
-
-router.get("/user/instant-deposit-settings", userAuthMiddleware, async (_req, res): Promise<void> => {
-  let [settings] = await db.select({
-    instantDepositMinAmount: settingsTable.instantDepositMinAmount,
-    instantDepositMaxAmount: settingsTable.instantDepositMaxAmount,
-    instantDepositBonusPercent: settingsTable.instantDepositBonusPercent,
-  }).from(settingsTable).limit(1);
-
-  if (!settings) {
-    [settings] = await db.insert(settingsTable)
-      .values({ appName: "Matka Admin" })
-      .returning({
-        instantDepositMinAmount: settingsTable.instantDepositMinAmount,
-        instantDepositMaxAmount: settingsTable.instantDepositMaxAmount,
-        instantDepositBonusPercent: settingsTable.instantDepositBonusPercent,
-      });
-  }
-
-  res.json({
-    minAmount: Number(settings.instantDepositMinAmount),
-    maxAmount: Number(settings.instantDepositMaxAmount),
-    bonusPercent: Number(settings.instantDepositBonusPercent),
   });
 });
 

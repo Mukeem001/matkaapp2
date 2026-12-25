@@ -3,6 +3,11 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
+
+const workspaceEnv = fileURLToPath(new URL("../../.env", import.meta.url));
+dotenv.config({ path: workspaceEnv });
 
 // Default the dev port and base path so the local dev server can start
 // even when environment variables are not provided.
@@ -16,6 +21,7 @@ if (rawPort && (Number.isNaN(port) || port <= 0)) {
 const basePath = process.env.BASE_PATH ?? "/";
 
 export default defineConfig({
+  envDir: path.dirname(workspaceEnv),
   base: basePath,
   plugins: [
     react(),

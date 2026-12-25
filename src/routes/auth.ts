@@ -1,54 +1,21 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { randomBytes, randomInt } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { db, adminsTable, emailOtpsTable, passwordResetOtpsTable, settingsTable, usersTable } from "@workspace/db";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import {
+  db,
+  adminsTable,
+  passwordResetOtpsTable,
+  referralApplicationsTable,
+  settingsTable,
+  usersTable,
+  walletTransactionsTable,
+} from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 
 const router: IRouter = Router();
-
-const FirebaseGoogleLoginBody = z.object({
-  email: z.string().trim().email().optional(),
-  phone: z.preprocess(
-    (phone) => phone === null || (typeof phone === "string" && phone.trim() === "") ? undefined : phone,
-    z.string().trim().min(4).max(32).optional(),
-  ),
-  idToken: z.string().min(1).max(8192).optional(),
-  googleIdToken: z.string().min(1).max(8192).optional(),
-}).refine((body) => Boolean(body.idToken) !== Boolean(body.googleIdToken), {
-  message: "Provide exactly one Firebase ID token",
-});
-
-const FirebaseServiceAccount = z.object({
-  project_id: z.string().min(1),
-  client_email: z.string().email(),
-  private_key: z.string().min(1),
-});
-
-function getFirebaseAdminApp() {
-  const existingApp = getApps().find((app) => app.name === "google-user-auth");
-  if (existingApp) {
-    return existingApp;
-  }
-
-  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!rawServiceAccount) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is missing");
-  }
-
-  const serviceAccount = FirebaseServiceAccount.parse(JSON.parse(rawServiceAccount));
-  return initializeApp({
-    credential: cert({
-      projectId: serviceAccount.project_id,
-      clientEmail: serviceAccount.client_email,
-      privateKey: serviceAccount.private_key,
-    }),
-  }, "google-user-auth");
-}
 
 const PasswordResetEmailBody = z.object({
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
@@ -66,6 +33,217 @@ const passwordResetResendCooldownMs = 60 * 1000;
 const passwordResetSendWindowMs = 60 * 60 * 1000;
 const passwordResetMaxSendsPerWindow = 5;
 const passwordResetMaxAttempts = 5;
+const referralApplicationLimit = 3;
+const referralApplicationWindowMs = 24 * 60 * 60 * 1000;
+
+type ReferralTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+type ReferralFingerprints = {
+  phone: string;
+  ip: string;
+  device: string | null;
+};
+
+class ReferralRuleError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+function fingerprintReferralSignal(kind: string, value: string): string {
+  const secret = process.env.REFERRAL_FINGERPRINT_SECRET
+    ?? process.env.JWT_SECRET;
+  if (!secret) {
+    throw new ReferralRuleError(503, "Referral anti-abuse fingerprinting is not configured");
+  }
+  return createHmac("sha256", secret).update(`${kind}:${value}`).digest("hex");
+}
+
+function parseReferralDeviceId(req: Request): string | null {
+  const value = req.get("X-Device-Id");
+  if (value === undefined) return null;
+
+  const deviceId = value.trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(deviceId)) {
+    throw new ReferralRuleError(400, "X-Device-Id must be 8-128 valid characters");
+  }
+  return fingerprintReferralSignal("device", deviceId);
+}
+
+function getReferralFingerprints(phone: string, ip: string | undefined, device: string | null): ReferralFingerprints {
+  const normalizedPhone = phone.replace(/\D/g, "");
+  const normalizedIp = ip?.trim().toLowerCase().replace(/^::ffff:/, "");
+  if (normalizedPhone.length < 4 || !normalizedIp) {
+    throw new ReferralRuleError(503, "Unable to verify referral request");
+  }
+
+  return {
+    phone: fingerprintReferralSignal("phone", normalizedPhone),
+    ip: fingerprintReferralSignal("ip", normalizedIp),
+    device,
+  };
+}
+
+async function lockReferralProcessing(tx: ReferralTransaction): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('referral-processing'))`);
+}
+
+async function createsReferralCycle(
+  tx: ReferralTransaction,
+  userId: number,
+  referrerId: number,
+): Promise<boolean> {
+  const ancestors = await tx.execute(sql`
+    WITH RECURSIVE referral_ancestors AS (
+      SELECT id, referred_by, ARRAY[id] AS visited
+      FROM users
+      WHERE id = ${referrerId}
+      UNION ALL
+      SELECT parent.id, parent.referred_by, referral_ancestors.visited || parent.id
+      FROM users AS parent
+      INNER JOIN referral_ancestors
+        ON parent.referral_code = referral_ancestors.referred_by
+      WHERE NOT parent.id = ANY(referral_ancestors.visited)
+    )
+    SELECT 1
+    FROM referral_ancestors
+    WHERE id = ${userId}
+    LIMIT 1
+  `);
+  return ancestors.rows.length > 0;
+}
+
+async function assertReferralApplicationLimit(
+  tx: ReferralTransaction,
+  fingerprints: ReferralFingerprints,
+): Promise<void> {
+  const since = new Date(Date.now() - referralApplicationWindowMs);
+  await tx.update(referralApplicationsTable)
+    .set({
+      phoneFingerprint: null,
+      ipFingerprint: null,
+      deviceFingerprint: null,
+    })
+    .where(and(
+      lt(referralApplicationsTable.createdAt, since),
+      isNotNull(referralApplicationsTable.ipFingerprint),
+    ));
+
+  const [counts] = await tx.select({
+    phone: sql<number>`count(*) filter (where ${referralApplicationsTable.phoneFingerprint} = ${fingerprints.phone})`,
+    ip: sql<number>`count(*) filter (where ${referralApplicationsTable.ipFingerprint} = ${fingerprints.ip})`,
+    device: sql<number>`count(*) filter (where ${referralApplicationsTable.deviceFingerprint} = ${fingerprints.device})`,
+  }).from(referralApplicationsTable).where(gte(referralApplicationsTable.createdAt, since));
+
+  if (
+    Number(counts.phone) >= referralApplicationLimit
+    || Number(counts.ip) >= referralApplicationLimit
+    || (fingerprints.device && Number(counts.device) >= referralApplicationLimit)
+  ) {
+    throw new ReferralRuleError(429, "Referral limit reached for this phone, IP, or device. Try again after 24 hours.");
+  }
+}
+
+async function recordReferralBonus(
+  tx: ReferralTransaction,
+  userId: number,
+  relatedUserId: number,
+  amount: number,
+  referenceKey: string,
+): Promise<void> {
+  if (amount <= 0) return;
+
+  const [ledgerEntry] = await tx.insert(walletTransactionsTable)
+    .values({
+      userId,
+      relatedUserId,
+      amount: amount.toFixed(2),
+      type: "referral_bonus",
+      wallet: "bonus",
+      referenceKey,
+    })
+    .onConflictDoNothing({ target: walletTransactionsTable.referenceKey })
+    .returning({ id: walletTransactionsTable.id });
+
+  if (!ledgerEntry) {
+    throw new ReferralRuleError(409, "Referral bonus has already been processed");
+  }
+}
+
+async function applyReferralRewards(
+  tx: ReferralTransaction,
+  referredUserId: number,
+  referrer: typeof usersTable.$inferSelect,
+  fingerprints: ReferralFingerprints,
+): Promise<typeof usersTable.$inferSelect> {
+  const [application] = await tx.insert(referralApplicationsTable)
+    .values({
+      referredUserId,
+      referrerUserId: referrer.id,
+      phoneFingerprint: fingerprints.phone,
+      ipFingerprint: fingerprints.ip,
+      deviceFingerprint: fingerprints.device,
+    })
+    .onConflictDoNothing({ target: referralApplicationsTable.referredUserId })
+    .returning({ id: referralApplicationsTable.id });
+
+  if (!application) {
+    throw new ReferralRuleError(409, "You have already applied a referral code");
+  }
+
+  const [settings] = await tx.select({
+    referralBonusAmount: settingsTable.referralBonusAmount,
+    referralJoiningBonusAmount: settingsTable.referralJoiningBonusAmount,
+  }).from(settingsTable).limit(1);
+  const referrerReward = Number(settings?.referralBonusAmount ?? 0);
+  const joiningBonus = Number(settings?.referralJoiningBonusAmount ?? 0);
+  if (
+    !Number.isFinite(referrerReward)
+    || referrerReward < 0
+    || !Number.isFinite(joiningBonus)
+    || joiningBonus < 0
+  ) {
+    throw new Error("Referral reward settings contain an invalid amount");
+  }
+
+  await recordReferralBonus(
+    tx,
+    referredUserId,
+    referrer.id,
+    joiningBonus,
+    `referral:${referredUserId}:joining`,
+  );
+  const [updatedReferredUser] = await tx.update(usersTable)
+    .set({
+      referredBy: referrer.referralCode,
+      bonusBalance: sql`${usersTable.bonusBalance} + ${joiningBonus.toFixed(2)}`,
+    })
+    .where(eq(usersTable.id, referredUserId))
+    .returning();
+  if (!updatedReferredUser) {
+    throw new Error("Referred user disappeared while applying the referral");
+  }
+
+  await recordReferralBonus(
+    tx,
+    referrer.id,
+    referredUserId,
+    referrerReward,
+    `referral:${referredUserId}:referrer`,
+  );
+  const [updatedReferrer] = await tx.update(usersTable)
+    .set({
+      totalReferrals: sql`${usersTable.totalReferrals} + 1`,
+      bonusBalance: sql`${usersTable.bonusBalance} + ${referrerReward.toFixed(2)}`,
+    })
+    .where(eq(usersTable.id, referrer.id))
+    .returning({ id: usersTable.id });
+  if (!updatedReferrer) {
+    throw new Error("Referrer disappeared while applying the referral");
+  }
+
+  return updatedReferredUser;
+}
 
 async function sendPasswordResetEmail(email: string, otp: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
@@ -244,149 +422,6 @@ router.post("/auth/forgot-password/reset", async (req, res): Promise<void> => {
   res.json({ success: true, message: "Password reset successfully" });
 });
 
-router.post("/auth/google-login", async (req, res): Promise<void> => {
-  const parsed = FirebaseGoogleLoginBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Firebase ID token is required" });
-    return;
-  }
-  const idToken = parsed.data.idToken ?? parsed.data.googleIdToken!;
-
-  let firebaseAuth;
-  try {
-    firebaseAuth = getAuth(getFirebaseAdminApp());
-  } catch (error) {
-    console.error("[Google login] Firebase Admin configuration is invalid", error instanceof Error ? error.message : "Unknown error");
-    res.status(503).json({ error: "Google login is not configured" });
-    return;
-  }
-
-  let decodedToken;
-  try {
-    decodedToken = await firebaseAuth.verifyIdToken(idToken, true);
-  } catch {
-    res.status(401).json({ error: "Invalid or expired Firebase ID token" });
-    return;
-  }
-
-  const email = decodedToken.email?.trim().toLowerCase();
-  if (
-    !email
-    || !z.string().email().safeParse(email).success
-    || (parsed.data.email && parsed.data.email.trim().toLowerCase() !== email)
-    || !decodedToken.email_verified
-    || decodedToken.firebase?.sign_in_provider !== "google.com"
-  ) {
-    res.status(401).json({ error: "A verified Google account is required" });
-    return;
-  }
-
-  const name = decodedToken.name?.trim().slice(0, 100) || email.split("@")[0];
-  const phone = parsed.data.phone;
-  const result = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
-
-    const [emailUser] = await tx.select().from(usersTable)
-      .where(sql`lower(${usersTable.email}) = ${email}`)
-      .limit(1);
-    if (emailUser) {
-      if (emailUser.isBlocked) {
-        return { error: "User is blocked", status: 403 as const };
-      }
-
-      if (!phone || emailUser.phone) {
-        return { user: emailUser };
-      }
-
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"phone:" + phone}))`);
-      const [phoneUser] = await tx.select({ id: usersTable.id }).from(usersTable)
-        .where(eq(usersTable.phone, phone))
-        .limit(1);
-      if (phoneUser && phoneUser.id !== emailUser.id) {
-        return { error: "Phone number is already in use", status: 409 as const };
-      }
-
-      const [updatedUser] = await tx.update(usersTable)
-        .set({ phone })
-        .where(eq(usersTable.id, emailUser.id))
-        .returning();
-      if (!updatedUser) {
-        throw new Error("Failed to save Google account phone number");
-      }
-      return { user: updatedUser };
-    }
-
-    if (phone) {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"phone:" + phone}))`);
-      const [phoneUser] = await tx.select({ id: usersTable.id }).from(usersTable)
-        .where(eq(usersTable.phone, phone))
-        .limit(1);
-      if (phoneUser) {
-        return { error: "Phone number is already in use", status: 409 as const };
-      }
-    }
-
-    let referralCode: string | undefined;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const candidate = generateReferralCode();
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${candidate}))`);
-      const [existingCode] = await tx.select({ id: usersTable.id })
-        .from(usersTable)
-        .where(eq(usersTable.referralCode, candidate))
-        .limit(1);
-      if (!existingCode) {
-        referralCode = candidate;
-        break;
-      }
-    }
-    if (!referralCode) {
-      throw new Error("Unable to generate a unique referral code");
-    }
-
-    const passwordHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
-    const [user] = await tx.insert(usersTable)
-      .values({
-        name,
-        email,
-        phone: phone ?? null,
-        password: passwordHash,
-        referralCode,
-      })
-      .returning();
-
-    if (!user) {
-      throw new Error("Failed to create Google user");
-    }
-
-    return { user };
-  });
-
-  if ("error" in result) {
-    res.status(result.status).json({ error: result.error });
-    return;
-  }
-
-  const user = result.user;
-  const token = signUserToken(user.id);
-  res.json({
-    token,
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      walletBalance: parseFloat(user.walletBalance as string),
-      bonusBalance: parseFloat(user.bonusBalance as string),
-      isBlocked: user.isBlocked,
-      referralCode: user.referralCode,
-      referredBy: user.referredBy,
-      totalReferrals: user.totalReferrals,
-      totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
-      createdAt: user.createdAt.toISOString(),
-    },
-  });
-});
-
 router.post("/auth/login", async (req, res): Promise<void> => {
   try {
     const parsed = AdminLoginBody.safeParse(req.body);
@@ -471,7 +506,6 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
         referralCode: user.referralCode,
         referredBy: user.referredBy,
         totalReferrals: user.totalReferrals,
-        totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
         createdAt: user.createdAt.toISOString(),
       },
     });
@@ -481,188 +515,12 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
   }
 });
 
-const UpdateUserPasswordBody = z.object({
-  newPassword: z.string().min(6).max(128),
-});
-
-router.put("/auth/update-password", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
-  const parsed = UpdateUserPasswordBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "New password must be between 6 and 128 characters" });
-    return;
-  }
-
-  const userId = req.userId;
-  if (!Number.isInteger(userId) || !userId || userId < 1) {
-    res.status(401).json({ error: "Invalid user token" });
-    return;
-  }
-
-  const [user] = await db.select({
-    id: usersTable.id,
-    isBlocked: usersTable.isBlocked,
-  }).from(usersTable)
-    .where(eq(usersTable.id, userId));
-
-  if (!user) {
-    res.status(404).json({ error: "User not found" });
-    return;
-  }
-  if (user.isBlocked) {
-    res.status(403).json({ error: "User is blocked" });
-    return;
-  }
-
-  const password = await bcrypt.hash(parsed.data.newPassword, 10);
-  await db.update(usersTable)
-    .set({ password })
-    .where(eq(usersTable.id, userId));
-
-  res.json({ success: true, message: "Password updated successfully" });
-});
-
-const EmailOtpRequestBody = z.object({
-  email: z.string().trim().email().transform((email) => email.toLowerCase()),
-});
-const OTP_EXPIRY_MS = 10 * 60 * 1000;
-const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
-const OTP_SEND_WINDOW_MS = 60 * 60 * 1000;
-const OTP_MAX_SENDS_PER_WINDOW = 5;
-const OTP_MAX_ATTEMPTS = 5;
-
-async function sendEmailOtp(req: Request, res: Response, requireExistingOtp = false): Promise<void> {
-  const parsed = EmailOtpRequestBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "A valid email is required" });
-    return;
-  }
-
-  const { email } = parsed.data;
-  const [existingUser] = await db.select({ id: usersTable.id })
-    .from(usersTable)
-    .where(eq(usersTable.email, email));
-  if (existingUser) {
-    res.status(409).json({ error: "Email is already registered" });
-    return;
-  }
-
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
-  if (!apiKey || !from) {
-    res.status(503).json({ error: "Email verification is not configured" });
-    return;
-  }
-
-  const otp = randomInt(100000, 1000000).toString();
-  const otpHash = await bcrypt.hash(otp, 10);
-  const reservation = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
-    const [existingOtp] = await tx.select().from(emailOtpsTable)
-      .where(eq(emailOtpsTable.email, email))
-      .for("update");
-    const now = new Date();
-
-    if (requireExistingOtp && !existingOtp) {
-      return { allowed: false as const, status: 400, error: "Request an OTP before resending" };
-    }
-
-    if (existingOtp && now.getTime() - existingOtp.lastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
-      const retryAfterSeconds = Math.ceil(
-        (OTP_RESEND_COOLDOWN_MS - (now.getTime() - existingOtp.lastSentAt.getTime())) / 1000,
-      );
-      return { allowed: false as const, status: 429, error: "Please wait before requesting another OTP", retryAfterSeconds };
-    }
-
-    const withinWindow = existingOtp
-      && now.getTime() - existingOtp.sendWindowStartedAt.getTime() < OTP_SEND_WINDOW_MS;
-    if (withinWindow && existingOtp.sendCount >= OTP_MAX_SENDS_PER_WINDOW) {
-      const retryAfterSeconds = Math.ceil(
-        (OTP_SEND_WINDOW_MS - (now.getTime() - existingOtp.sendWindowStartedAt.getTime())) / 1000,
-      );
-      return { allowed: false as const, status: 429, error: "OTP send limit reached", retryAfterSeconds };
-    }
-
-    const sendWindowStartedAt = withinWindow ? existingOtp.sendWindowStartedAt : now;
-    const sendCount = withinWindow ? existingOtp.sendCount + 1 : 1;
-    const values = {
-      otpHash,
-      expiresAt: new Date(now.getTime() + OTP_EXPIRY_MS),
-      attempts: 0,
-      lastSentAt: now,
-      sendWindowStartedAt,
-      sendCount,
-    };
-
-    if (existingOtp) {
-      await tx.update(emailOtpsTable).set(values).where(eq(emailOtpsTable.email, email));
-    } else {
-      await tx.insert(emailOtpsTable).values({ email, ...values });
-    }
-
-    return { allowed: true as const };
-  });
-
-  if (!reservation.allowed) {
-    res.status(reservation.status).json({
-      error: reservation.error,
-      ...(reservation.retryAfterSeconds ? { retryAfterSeconds: reservation.retryAfterSeconds } : {}),
-    });
-    return;
-  }
-
-  try {
-    const delivery = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      signal: AbortSignal.timeout(10_000),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [email],
-        subject: "Your Kalyan verification code",
-        text: `Your verification code is ${otp}. It expires in 10 minutes. Do not share this code.`,
-        html: `<p>Your Kalyan verification code is <strong>${otp}</strong>.</p><p>It expires in 10 minutes. Do not share this code.</p>`,
-      }),
-    });
-
-    if (!delivery.ok) {
-      console.error(`[Email OTP] Resend API returned HTTP ${delivery.status}`);
-      res.status(502).json({ error: "Could not send verification email" });
-      return;
-    }
-  } catch (error) {
-    console.error("[Email OTP] Email delivery failed:", error);
-    res.status(502).json({ error: "Could not send verification email" });
-    return;
-  }
-
-  res.json({
-    message: "Verification code sent",
-    expiresInSeconds: OTP_EXPIRY_MS / 1000,
-    resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
-  });
-}
-
-router.post("/auth/email-otp/send", (req, res) => sendEmailOtp(req, res));
-router.post("/auth/email-otp/resend", (req, res) => sendEmailOtp(req, res, true));
-
 const SignupBody = z.object({
-  name: z.string().trim().min(1).max(100),
-  email: z.string().trim().email().transform((email) => email.toLowerCase()),
-  phone: z.preprocess(
-    (phone) => phone === null || (typeof phone === "string" && phone.trim() === "") ? undefined : phone,
-    z.string().trim().min(4).max(32).optional(),
-  ),
+  name: z.string().min(1),
+  phone: z.string().min(4),
   password: z.string().min(6),
-  otp: z.string().regex(/^\d{6}$/),
   referralCode: z.string().trim().max(64).optional(),
 });
-
-function generateReferralCode(): string {
-  return Array.from({ length: 8 }, () => String.fromCharCode(65 + randomInt(26))).join("");
-}
 
 class InvalidReferralCodeError extends Error {}
 
@@ -673,73 +531,48 @@ async function registerUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { name, email, phone, password, otp } = parsed.data;
+  const { name, phone, password } = parsed.data;
   const referralCode = parsed.data.referralCode?.trim().toUpperCase() || undefined;
-
-  const [existingEmail] = await db.select({ id: usersTable.id })
-    .from(usersTable)
-    .where(eq(usersTable.email, email));
-  if (existingEmail) {
-    res.status(409).json({ error: "Email is already registered" });
-    return;
-  }
-
-  if (phone) {
-    const [existingPhone] = await db.select({ id: usersTable.id })
-      .from(usersTable)
-      .where(eq(usersTable.phone, phone));
-    if (existingPhone) {
-      res.status(409).json({ error: "Phone is already in use" });
-      return;
+  let referralFingerprints: ReferralFingerprints | undefined;
+  if (referralCode) {
+    try {
+      referralFingerprints = getReferralFingerprints(
+        phone,
+        req.ip || req.socket.remoteAddress,
+        parseReferralDeviceId(req),
+      );
+    } catch (error) {
+      if (error instanceof ReferralRuleError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      throw error;
     }
   }
 
+  const [existing] = await db.select().from(usersTable).where(eq(usersTable.phone, phone));
+  if (existing) {
+    res.status(409).json({ error: "Phone already in use" });
+    return;
+  }
+
+  const hashedPassword = await bcrypt.hash(password, 10);
+  let user: typeof usersTable.$inferSelect | undefined;
   try {
-    const registration = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
-      const [emailOtp] = await tx.select().from(emailOtpsTable)
-        .where(eq(emailOtpsTable.email, email))
-        .for("update");
-      if (!emailOtp) {
-        return { error: "Request an email verification code first" as const, status: 400 };
-      }
-      if (emailOtp.expiresAt.getTime() <= Date.now()) {
-        return { error: "Verification code expired; request a new one" as const, status: 400 };
-      }
-      if (emailOtp.attempts >= OTP_MAX_ATTEMPTS) {
-        return { error: "Too many incorrect codes; request a new one" as const, status: 429 };
-      }
-      if (!(await bcrypt.compare(otp, emailOtp.otpHash))) {
-        const nextAttempts = emailOtp.attempts + 1;
-        await tx.update(emailOtpsTable)
-          .set({ attempts: sql`${emailOtpsTable.attempts} + 1` })
-          .where(eq(emailOtpsTable.email, email));
-        return {
-          error: nextAttempts >= OTP_MAX_ATTEMPTS
-            ? "Too many incorrect codes; request a new one"
-            : "Invalid verification code",
-          status: nextAttempts >= OTP_MAX_ATTEMPTS ? 429 : 400,
-        } as const;
-      }
-
-      const [registeredEmail] = await tx.select({ id: usersTable.id })
+    user = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"signup-phone:" + phone}))`);
+      const [existingPhone] = await tx.select({ id: usersTable.id })
         .from(usersTable)
-        .where(eq(usersTable.email, email));
-      if (registeredEmail) {
-        return { error: "Email is already registered" as const, status: 409 };
-      }
-
-      if (phone) {
-        const [registeredPhone] = await tx.select({ id: usersTable.id })
-          .from(usersTable)
-          .where(eq(usersTable.phone, phone));
-        if (registeredPhone) {
-          return { error: "Phone is already in use" as const, status: 409 };
-        }
+        .where(eq(usersTable.phone, phone))
+        .limit(1);
+      if (existingPhone) {
+        throw new ReferralRuleError(409, "Phone already in use");
       }
 
       let referrer: typeof usersTable.$inferSelect | undefined;
       if (referralCode) {
+        await lockReferralProcessing(tx);
+
         [referrer] = await tx.select()
           .from(usersTable)
           .where(eq(usersTable.referralCode, referralCode))
@@ -747,45 +580,19 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         if (!referrer) {
           throw new InvalidReferralCodeError("Invalid referral code");
         }
-      }
-
-      let generatedReferralCode: string | undefined;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = generateReferralCode();
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${candidate}))`);
-        const [existingCode] = await tx.select({ id: usersTable.id })
-          .from(usersTable)
-          .where(eq(usersTable.referralCode, candidate))
-          .limit(1);
-        if (!existingCode) {
-          generatedReferralCode = candidate;
-          break;
+        if (!referralFingerprints) {
+          throw new Error("Referral fingerprint data was not prepared");
         }
-      }
-      if (!generatedReferralCode) {
-        throw new Error("Unable to generate a unique referral code");
+        await assertReferralApplicationLimit(tx, referralFingerprints);
       }
 
-      const [settings] = referrer
-        ? await tx.select({
-          referralBonusAmount: settingsTable.referralBonusAmount,
-          referralJoiningBonusAmount: settingsTable.referralJoiningBonusAmount,
-        }).from(settingsTable).limit(1)
-        : [];
-      const referralBonusAmount = Number(settings?.referralBonusAmount ?? 0);
-      const referralJoiningBonusAmount = referrer
-        ? Number(settings?.referralJoiningBonusAmount ?? 0)
-        : 0;
-
-      const hashedPassword = await bcrypt.hash(password, 10);
       const [createdUser] = await tx.insert(usersTable)
         .values({
           name,
-          email,
-          phone: phone ?? null,
+          email: `user_${phone}@matka.local`,
+          phone,
           password: hashedPassword,
-          walletBalance: referralJoiningBonusAmount.toFixed(2),
-          referralCode: generatedReferralCode,
+          referralCode: `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`,
           referredBy: referrer?.referralCode ?? null,
         })
         .returning();
@@ -794,65 +601,120 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         throw new Error("Failed to create user");
       }
 
-      await tx.delete(emailOtpsTable).where(eq(emailOtpsTable.email, email));
-
       if (referrer) {
-        await tx.update(usersTable)
-          .set({
-            totalReferrals: sql`${usersTable.totalReferrals} + 1`,
-            walletBalance: sql`${usersTable.walletBalance} + ${referralBonusAmount.toFixed(2)}`,
-            totalReferralEarnings: sql`${usersTable.totalReferralEarnings} + ${referralBonusAmount.toFixed(2)}`,
-          })
-          .where(eq(usersTable.id, referrer.id));
+        if (!referralFingerprints) {
+          throw new Error("Referral fingerprint data was not prepared");
+        }
+        return applyReferralRewards(tx, createdUser.id, referrer, referralFingerprints);
       }
 
-      return { user: createdUser } as const;
-    });
-
-    if ("error" in registration) {
-      res.status(registration.status).json({ error: registration.error });
-      return;
-    }
-
-    const user = registration.user;
-    if (!user) {
-      res.status(500).json({ error: "Failed to create user" });
-      return;
-    }
-
-    const token = signUserToken(user.id);
-    res.status(201).json({
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        walletBalance: parseFloat(user.walletBalance as string),
-        bonusBalance: parseFloat(user.bonusBalance as string),
-        isBlocked: user.isBlocked,
-        referralCode: user.referralCode,
-        referredBy: user.referredBy,
-        totalReferrals: user.totalReferrals,
-        totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
-        createdAt: user.createdAt.toISOString(),
-      },
+      return createdUser;
     });
   } catch (error) {
     if (error instanceof InvalidReferralCodeError) {
       res.status(400).json({ error: error.message });
       return;
     }
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
-      res.status(409).json({ error: "Email or phone is already registered" });
+    if (error instanceof ReferralRuleError) {
+      res.status(error.statusCode).json({ error: error.message });
       return;
     }
     throw error;
   }
+
+  if (!user) {
+    res.status(500).json({ error: "Failed to create user" });
+    return;
+  }
+
+  const token = signUserToken(user.id);
+  res.status(201).json({
+    token,
+    user: {
+      id: user.id,
+      name: user.name,
+      phone: user.phone,
+      walletBalance: parseFloat(user.walletBalance as string),
+      bonusBalance: parseFloat(user.bonusBalance as string),
+      isBlocked: user.isBlocked,
+      referralCode: user.referralCode,
+      referredBy: user.referredBy,
+      totalReferrals: user.totalReferrals,
+      createdAt: user.createdAt.toISOString(),
+    },
+  });
 }
 
 router.post("/auth/signup", registerUser);
 router.post("/user/register", registerUser);
+
+const ApplyReferralBody = z.object({
+  referralCode: z.string().trim().min(1).max(64).transform((code) => code.toUpperCase()),
+});
+
+router.post("/user/apply-referral", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const parsed = ApplyReferralBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid referral code is required" });
+    return;
+  }
+  const userId = req.userId;
+  if (!Number.isInteger(userId) || !userId || userId < 1) {
+    res.status(401).json({ error: "Invalid user token" });
+    return;
+  }
+
+  try {
+    await db.transaction(async (tx) => {
+      await lockReferralProcessing(tx);
+
+      const [user] = await tx.select().from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .for("update");
+      if (!user) {
+        throw new ReferralRuleError(404, "User not found");
+      }
+      if (user.isBlocked) {
+        throw new ReferralRuleError(403, "User is blocked");
+      }
+      if (user.referredBy) {
+        throw new ReferralRuleError(409, "You have already applied a referral code");
+      }
+      if (user.referralCode === parsed.data.referralCode) {
+        throw new ReferralRuleError(400, "You cannot use your own referral code");
+      }
+
+      const [referrer] = await tx.select().from(usersTable)
+        .where(eq(usersTable.referralCode, parsed.data.referralCode))
+        .for("update");
+      if (!referrer) {
+        throw new ReferralRuleError(400, "Invalid referral code");
+      }
+      if (await createsReferralCycle(tx, user.id, referrer.id)) {
+        throw new ReferralRuleError(409, "Circular referrals are not allowed");
+      }
+
+      const fingerprints = getReferralFingerprints(
+        user.phone,
+        req.ip || req.socket.remoteAddress,
+        parseReferralDeviceId(req),
+      );
+      await assertReferralApplicationLimit(tx, fingerprints);
+      await applyReferralRewards(tx, user.id, referrer, fingerprints);
+    });
+  } catch (error) {
+    if (error instanceof ReferralRuleError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+
+  res.json({
+    success: true,
+    message: "Referral code applied successfully! Bonus added.",
+  });
+});
 
 router.get("/auth/me", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const [admin] = await db.select().from(adminsTable).where(eq(adminsTable.id, req.adminId!));
@@ -877,7 +739,6 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
   res.json({
     id: user.id,
     name: user.name,
-    email: user.email,
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),
@@ -885,7 +746,6 @@ router.get("/auth/user/me", userAuthMiddleware, async (req: AuthRequest, res): P
     referralCode: user.referralCode,
     referredBy: user.referredBy,
     totalReferrals: user.totalReferrals,
-    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });

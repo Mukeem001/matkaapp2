@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toIsoDateBoundary } from "@/lib/date-filter-utils";
 
 type DateFilterType = 'today' | 'yesterday' | 'last3days' | 'last7days' | 'lastMonth' | 'custom' | null;
 
@@ -25,8 +26,8 @@ export default function Deposits() {
   if (dateFilterType && dateFilterType !== 'custom') {
     queryParams.createdType = dateFilterType;
   } else if (dateFilterType === 'custom') {
-    if (customDateFrom) queryParams.createdAfter = new Date(customDateFrom).toISOString();
-    if (customDateTo) queryParams.createdBefore = new Date(customDateTo).toISOString();
+    if (customDateFrom) queryParams.createdAfter = toIsoDateBoundary(customDateFrom, "start");
+    if (customDateTo) queryParams.createdBefore = toIsoDateBoundary(customDateTo, "end");
   }
 
   const { data: deposits, isLoading, error } = useGetDeposits(queryParams);
@@ -177,7 +178,10 @@ export default function Deposits() {
               <Input 
                 type="date" 
                 value={customDateFrom}
-                onChange={(e) => setCustomDateFrom(e.target.value)}
+                onChange={(e) => {
+                  setCustomDateFrom(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="rounded-lg h-9"
               />
             </div>
@@ -186,7 +190,10 @@ export default function Deposits() {
               <Input 
                 type="date" 
                 value={customDateTo}
-                onChange={(e) => setCustomDateTo(e.target.value)}
+                onChange={(e) => {
+                  setCustomDateTo(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="rounded-lg h-9"
               />
             </div>
@@ -346,7 +353,7 @@ export default function Deposits() {
       </div>
 
       <Dialog open={!!screenshot} onOpenChange={() => setScreenshot(null)}>
-        <DialogContent className="w-[95%] max-w-xl sm:max-w-xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg sm:text-xl">Payment Screenshot</DialogTitle>
           </DialogHeader>

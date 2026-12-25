@@ -3,36 +3,9 @@ import { eq, ilike, or, count, gte, lte, and, sum } from "drizzle-orm";
 import { db, usersTable, bidsTable, depositsTable, withdrawalsTable } from "@workspace/db";
 import { GetUsersQueryParams, GetUserByIdParams, UpdateUserParams, UpdateUserBody } from "@workspace/api-zod";
 import { authMiddleware } from "../middlewares/auth.js";
+import { getDateRangeIST } from "../lib/date-utils.js";
 
 const router: IRouter = Router();
-
-// Helper function to calculate date range for predefined filters
-function getDateRangeForType(joinedType: string | undefined): { after: Date; before: Date } | null {
-  if (!joinedType) return null;
-  
-  const now = new Date();
-  const istTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-  const today = new Date(istTime.getFullYear(), istTime.getMonth(), istTime.getDate());
-  
-  switch (joinedType) {
-    case 'today':
-      return { after: today, before: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'yesterday':
-      const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
-      return { after: yesterday, before: today };
-    case 'last3days':
-      const threeDaysAgo = new Date(today.getTime() - 3 * 24 * 60 * 60 * 1000);
-      return { after: threeDaysAgo, before: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'last7days':
-      const sevenDaysAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
-      return { after: sevenDaysAgo, before: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'lastMonth':
-      const monthAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-      return { after: monthAgo, before: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    default:
-      return null;
-  }
-}
 
 router.get("/users", authMiddleware, async (req, res): Promise<void> => {
   const query = GetUsersQueryParams.safeParse(req.query);
@@ -64,7 +37,7 @@ router.get("/users", authMiddleware, async (req, res): Promise<void> => {
   }
   
   // Date range condition - priority: joinedAfter/joinedBefore > joinedType
-  const dateRange = getDateRangeForType(joinedType);
+  const dateRange = getDateRangeIST(joinedType ?? "");
   
   if (joinedAfter || joinedBefore) {
     // Custom date range
@@ -84,8 +57,8 @@ router.get("/users", authMiddleware, async (req, res): Promise<void> => {
     // Predefined date range
     whereConditions.push(
       and(
-        gte(usersTable.createdAt, dateRange.after),
-        lte(usersTable.createdAt, dateRange.before)
+        gte(usersTable.createdAt, dateRange.from),
+        lte(usersTable.createdAt, dateRange.to)
       )
     );
   }
@@ -105,7 +78,6 @@ router.get("/users", authMiddleware, async (req, res): Promise<void> => {
       ...u,
       walletBalance: parseFloat(u.walletBalance as string),
       bonusBalance: parseFloat(u.bonusBalance as string),
-      totalReferralEarnings: parseFloat(u.totalReferralEarnings as string),
       createdAt: u.createdAt.toISOString(),
     })),
     total: totalResult?.count ?? 0,
@@ -131,7 +103,6 @@ router.get("/users/:id", authMiddleware, async (req, res): Promise<void> => {
     ...user,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),
-    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });

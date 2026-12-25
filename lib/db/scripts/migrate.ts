@@ -1,7 +1,10 @@
+import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
+import { fileURLToPath } from "node:url";
 
+dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 const { Pool } = pg;
 
 async function runMigrations() {

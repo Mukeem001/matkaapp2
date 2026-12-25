@@ -1,4 +1,7 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
+
+dotenv.config({ path: fileURLToPath(new URL("../../.env", import.meta.url)) });
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { db, adminsTable, usersTable, marketsTable, bidsTable, gameRatesTable } from "@workspace/db";

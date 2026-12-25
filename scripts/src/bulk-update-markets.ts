@@ -1,4 +1,7 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
+
+dotenv.config({ path: fileURLToPath(new URL("../../.env", import.meta.url)) });
 import { db, marketsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { fetchAndUpdateMarketResult } from "../../src/lib/scraper";

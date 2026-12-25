@@ -5,6 +5,7 @@ import { format } from "date-fns";
 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { toIsoDateBoundary } from "@/lib/date-filter-utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -105,6 +106,10 @@ export default function Bids() {
   const [searchUserPhone, setSearchUserPhone] = useState("");
 
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter, searchMarketName, searchUserName, searchUserPhone, dateFilterType, customDateFrom, customDateTo]);
   
   // Fetch game rates using the API client
   const { data: gameRatesData, isLoading: loadingRates, error: ratesError } = useGetGameRates();
@@ -126,12 +131,16 @@ export default function Bids() {
     page: currentPage,
     limit: pageSize,
   };
+  if (statusFilter !== "all") queryParams.status = statusFilter;
+  if (searchMarketName.trim()) queryParams.marketName = searchMarketName.trim();
+  if (searchUserName.trim()) queryParams.userName = searchUserName.trim();
+  if (searchUserPhone.trim()) queryParams.userPhone = searchUserPhone.trim();
   console.log(`[Bids] Fetching page ${currentPage} with limit ${pageSize}`);
   if (dateFilterType && dateFilterType !== 'custom') {
     queryParams.createdType = dateFilterType;
   } else if (dateFilterType === 'custom') {
-    if (customDateFrom) queryParams.createdAfter = new Date(customDateFrom).toISOString();
-    if (customDateTo) queryParams.createdBefore = new Date(customDateTo).toISOString();
+    if (customDateFrom) queryParams.createdAfter = toIsoDateBoundary(customDateFrom, "start");
+    if (customDateTo) queryParams.createdBefore = toIsoDateBoundary(customDateTo, "end");
   }
 
   // 🔥 Fetch bids with filters
@@ -140,38 +149,10 @@ export default function Bids() {
   // 🔄 Update bid mutation
   const { mutate: updateBid } = useUpdateBid();
 
-  // 🔎 frontend status filter + search filters
-  const bids = useMemo(() => {
-    if (!bidsData?.bids || !Array.isArray(bidsData.bids)) return [];
-
-    let filtered = bidsData.bids;
-
-    // Apply status filter
-    if (statusFilter !== "all") {
-      filtered = filtered.filter((bid: any) => bid.status === statusFilter);
-    }
-
-    // Apply search filters
-    if (searchMarketName.trim()) {
-      filtered = filtered.filter((bid: any) => 
-        bid.marketName?.toLowerCase().includes(searchMarketName.toLowerCase())
-      );
-    }
-
-    if (searchUserName.trim()) {
-      filtered = filtered.filter((bid: any) => 
-        bid.userName?.toLowerCase().includes(searchUserName.toLowerCase())
-      );
-    }
-
-    if (searchUserPhone.trim()) {
-      filtered = filtered.filter((bid: any) => 
-        bid.userPhone?.includes(searchUserPhone)
-      );
-    }
-
-    return filtered;
-  }, [bidsData, statusFilter, searchMarketName, searchUserName, searchUserPhone]);
+  const bids = useMemo(
+    () => Array.isArray(bidsData?.bids) ? bidsData.bids : [],
+    [bidsData]
+  );
 
   // Handle date filter
   const handleDateFilterClick = (type: DateFilterType) => {
@@ -190,6 +171,7 @@ export default function Bids() {
     setDateFilterType(null);
     setCustomDateFrom("");
     setCustomDateTo("");
+    setCurrentPage(1);
   };
 
   // Handle edit button click
@@ -598,11 +580,11 @@ export default function Bids() {
 
       {/* Pagination Controls */}
       {!isLoading && (bidsData?.total ?? 0) > 0 && (
-        <div className="flex items-center justify-between pt-6">
-          <div className="text-sm text-muted-foreground">
+        <div className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs sm:text-sm text-muted-foreground">
             Showing <span className="font-semibold">{((currentPage - 1) * pageSize) + 1}</span> to <span className="font-semibold">{Math.min(currentPage * pageSize, bidsData?.total ?? 0)}</span> of <span className="font-semibold">{bidsData?.total ?? 0}</span> bids
           </div>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 self-end sm:self-auto">
             <Button
               variant="outline"
               size="sm"

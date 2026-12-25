@@ -87,7 +87,7 @@ export default function ReferralSettings() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-4 sm:space-y-6">
       <Card>
         <CardHeader>
           <div className="flex items-center gap-3">
@@ -95,13 +95,13 @@ export default function ReferralSettings() {
             <div>
               <CardTitle>Referral Bonus</CardTitle>
               <CardDescription>
-                Configure the rewards for the person who shares a code and the person who applies it.
+                Configure rewards for both the person sharing the code and the person who uses it.
               </CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardContent>
-          <form onSubmit={saveSettings} className="max-w-md space-y-4">
+          <form onSubmit={saveSettings} className="w-full max-w-md space-y-4">
             <div className="space-y-2">
               <Label htmlFor="referral-bonus-amount">Referrer reward (₹)</Label>
               <Input
@@ -115,11 +115,11 @@ export default function ReferralSettings() {
                 required
               />
               <p className="text-sm text-muted-foreground">
-                Credited to the user who shared the referral code, in the main wallet.
+                Credited to the user who shared the referral code, in the bonus wallet.
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="referral-joining-bonus-amount">Joining bonus (₹)</Label>
+              <Label htmlFor="referral-joining-bonus-amount">Referred user joining bonus (₹)</Label>
               <Input
                 id="referral-joining-bonus-amount"
                 type="number"
@@ -131,10 +131,10 @@ export default function ReferralSettings() {
                 required
               />
               <p className="text-sm text-muted-foreground">
-                Credited to the new user who applies the referral code, in the main wallet.
+                Credited to the new user who signed up with the referral code, in the bonus wallet.
               </p>
             </div>
-            <Button type="submit" disabled={isLoading || isSaving}>
+            <Button type="submit" className="w-full sm:w-auto" disabled={isLoading || isSaving}>
               {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save referral settings
             </Button>

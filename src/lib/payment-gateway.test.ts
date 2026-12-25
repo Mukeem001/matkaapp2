@@ -5,7 +5,7 @@ import {
   isConfirmedGatewayOrder,
 } from "./payment-gateway.js";
 
-test("calculates deposit bonus in cents with normal rounding", () => {
+test("calculates deposit bonus using cents and expected rounding", () => {
   assert.equal(calculateInstantDepositBonusAmount(10, 5), "0.50");
   assert.equal(calculateInstantDepositBonusAmount(1.34, 5), "0.07");
   assert.equal(calculateInstantDepositBonusAmount(10, 0), "0.00");

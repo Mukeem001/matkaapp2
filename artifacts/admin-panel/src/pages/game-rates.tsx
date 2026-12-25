@@ -60,7 +60,7 @@ export default function GameRates() {
   if (isLoading) return <div className="animate-pulse h-96 bg-muted rounded-2xl" />;
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="w-full min-w-0 max-w-4xl space-y-4 sm:space-y-6">
       <div>
         <h2 className="text-2xl font-display font-bold">Game Winning Rates</h2>
         <p className="text-muted-foreground mt-1">Configure multiplier amounts (e.g. 10 ₹ = 90 ₹)</p>
@@ -68,18 +68,18 @@ export default function GameRates() {
 
       <form onSubmit={form.handleSubmit(onSubmit)}>
         <Card className="shadow-sm border-border/50">
-          <CardContent className="p-6 md:p-8">
+          <CardContent className="p-3 sm:p-6 md:p-8">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
               {fields.map((field) => (
-                <div key={field.name} className="flex flex-col space-y-2 p-4 rounded-xl bg-muted/30 border border-border/50">
+                <div key={field.name} className="flex min-w-0 flex-col space-y-2 p-3 sm:p-4 rounded-xl bg-muted/30 border border-border/50">
                   <div className="flex justify-between items-center">
-                    <Label className="text-base font-semibold">{field.label}</Label>
+                    <Label className="text-sm sm:text-base font-semibold">{field.label}</Label>
                     <span className="text-xs text-muted-foreground font-medium bg-background px-2 py-1 rounded-md shadow-sm">
                       {field.desc}
                     </span>
                   </div>
                   <div className="flex items-center gap-3 mt-2">
-                    <span className="text-lg font-bold text-muted-foreground">₹ 10</span>
+                    <span className="text-base sm:text-lg font-bold text-muted-foreground">₹ 10</span>
                     <span className="text-muted-foreground">→</span>
                     <div className="relative flex-1">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">₹</span>
@@ -94,8 +94,8 @@ export default function GameRates() {
               ))}
             </div>
             
-            <div className="mt-8 pt-6 border-t border-border/50 flex justify-end">
-              <Button type="submit" className="btn-primary-gradient px-8 h-12 text-base" disabled={isPending}>
+            <div className="mt-6 sm:mt-8 pt-4 sm:pt-6 border-t border-border/50 flex justify-end">
+              <Button type="submit" className="w-full sm:w-auto btn-primary-gradient px-8 h-11 sm:h-12 text-sm sm:text-base" disabled={isPending}>
                 {isPending ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : null}
                 Save All Rates
               </Button>

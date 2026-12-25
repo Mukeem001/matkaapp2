@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+const API_BASE_URL = import.meta.env.DEV ? "" : (import.meta.env.VITE_API_URL || "http://localhost:3000");
 
 const noticeSchema = z.object({
   title: z.string().min(1, "Title required"),
@@ -127,19 +127,19 @@ export default function Notices() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-display font-bold">App Notices</h2>
+    <div className="w-full min-w-0 max-w-5xl space-y-4 sm:space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-display font-bold">App Notices</h2>
           <p className="text-muted-foreground mt-1">Publish announcements to user app screens.</p>
         </div>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
           <DialogTrigger asChild>
-            <Button className="btn-primary-gradient gap-2">
+            <Button className="btn-primary-gradient w-full gap-2 sm:w-auto">
               <Plus className="w-4 h-4" /> New Notice
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-md">
+          <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
             <DialogHeader>
               <DialogTitle>Publish New Notice</DialogTitle>
             </DialogHeader>
@@ -259,20 +259,20 @@ export default function Notices() {
         ) : !Array.isArray(notices) ? null : (notices as any[]).map((notice) => (
           <Card key={notice.id} className="overflow-hidden border-border/50 shadow-sm relative group">
             <div className={`absolute top-0 bottom-0 left-0 w-1.5 ${notice.isActive ? 'bg-primary' : 'bg-muted-foreground/30'}`} />
-            <CardContent className="p-6 pl-8 flex items-start justify-between gap-4">
-              <div className="flex-1">
-                <div className="flex items-center gap-3 mb-1">
-                  <h3 className="font-bold text-lg">{notice.title}</h3>
+            <CardContent className="p-4 pl-6 sm:p-6 sm:pl-8 flex items-start justify-between gap-3 sm:gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-1">
+                  <h3 className="font-bold text-base sm:text-lg break-words">{notice.title}</h3>
                   {!notice.isActive && <span className="text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded-full">Inactive</span>}
                   {notice.userId && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">User #{notice.userId}</span>}
                   {!notice.userId && <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Broadcast</span>}
                 </div>
-                <p className="text-muted-foreground">{notice.content}</p>
+                <p className="text-sm sm:text-base text-muted-foreground whitespace-pre-wrap break-words">{notice.content}</p>
                 <p className="text-xs text-muted-foreground/60 mt-3 font-medium uppercase tracking-wider">
                   Published {format(new Date(notice.createdAt), 'PPP')}
                 </p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => handleDelete(notice.id)} className="text-rose-500 hover:text-rose-600 hover:bg-rose-50 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+              <Button variant="ghost" size="icon" onClick={() => handleDelete(notice.id)} aria-label={`Delete notice: ${notice.title}`} className="text-rose-500 hover:text-rose-600 hover:bg-rose-50 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                 <Trash2 className="w-4 h-4" />
               </Button>
             </CardContent>

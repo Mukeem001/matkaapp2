@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import axios from "axios";
 import { randomUUID } from "node:crypto";
-import { eq, and, desc, count, sql, gte, lt, inArray, isNotNull, ne, or } from "drizzle-orm";
+import { eq, and, desc, count, sql, gte, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, usersTable, settingsTable, marketsTable, markets2Table, bidsTable, depositsTable, withdrawalsTable, resultsTable, noticesTable, upiMethodsTable, apkFilesTable } from "@workspace/db";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
@@ -116,7 +116,6 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     referralCode: user.referralCode,
     referredBy: user.referredBy,
     totalReferrals: user.totalReferrals,
-    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     createdAt: user.createdAt.toISOString(),
   });
 });
@@ -124,105 +123,6 @@ router.get("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
 const UpdateProfileBody = z.object({
   name: z.string().min(1).optional(),
   phone: z.string().min(4).optional(),
-});
-
-const ApplyReferralBody = z.object({
-  referralCode: z.string().trim().min(1).max(64).transform((code) => code.toUpperCase()),
-});
-
-router.post("/user/apply-referral", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
-  const parsed = ApplyReferralBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "A valid referral code is required" });
-    return;
-  }
-
-  const userId = req.userId;
-  if (!Number.isInteger(userId) || !userId || userId < 1) {
-    res.status(401).json({ error: "Invalid user token" });
-    return;
-  }
-
-  const result = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('apply-referral'))`);
-
-    const [user] = await tx.select().from(usersTable)
-      .where(eq(usersTable.id, userId))
-      .for("update");
-    if (!user) {
-      return { error: "User not found", status: 404 as const };
-    }
-    if (user.isBlocked) {
-      return { error: "User is blocked", status: 403 as const };
-    }
-    if (user.referredBy) {
-      return { error: "A referral code has already been applied", status: 409 as const };
-    }
-
-    const [referrer] = await tx.select().from(usersTable)
-      .where(eq(usersTable.referralCode, parsed.data.referralCode))
-      .for("update");
-    if (!referrer) {
-      return { error: "Invalid referral code", status: 400 as const };
-    }
-    if (referrer.id === user.id) {
-      return { error: "You cannot apply your own referral code", status: 400 as const };
-    }
-    const referralAncestors = await tx.execute(sql`
-      WITH RECURSIVE referral_ancestors AS (
-        SELECT id, referred_by, ARRAY[id] AS visited
-        FROM users
-        WHERE id = ${referrer.id}
-        UNION ALL
-        SELECT parent.id, parent.referred_by, referral_ancestors.visited || parent.id
-        FROM users AS parent
-        INNER JOIN referral_ancestors
-          ON parent.referral_code = referral_ancestors.referred_by
-        WHERE NOT parent.id = ANY(referral_ancestors.visited)
-      )
-      SELECT 1
-      FROM referral_ancestors
-      WHERE id = ${user.id}
-      LIMIT 1
-    `);
-    if (referralAncestors.rows.length > 0) {
-      return { error: "Circular referrals are not allowed", status: 409 as const };
-    }
-
-    const [settings] = await tx.select({
-      referralBonusAmount: settingsTable.referralBonusAmount,
-      referralJoiningBonusAmount: settingsTable.referralJoiningBonusAmount,
-    }).from(settingsTable).limit(1);
-    const referrerReward = Number(settings?.referralBonusAmount ?? 0).toFixed(2);
-    const joiningBonus = Number(settings?.referralJoiningBonusAmount ?? 0).toFixed(2);
-
-    await tx.update(usersTable)
-      .set({
-        referredBy: referrer.referralCode,
-        walletBalance: sql`${usersTable.walletBalance} + ${joiningBonus}`,
-      })
-      .where(eq(usersTable.id, user.id));
-
-    await tx.update(usersTable)
-      .set({
-        totalReferrals: sql`${usersTable.totalReferrals} + 1`,
-        walletBalance: sql`${usersTable.walletBalance} + ${referrerReward}`,
-        totalReferralEarnings: sql`${usersTable.totalReferralEarnings} + ${referrerReward}`,
-      })
-      .where(eq(usersTable.id, referrer.id));
-
-    return { success: true };
-  });
-
-  if ("error" in result) {
-    res.status(result.status).json({ error: result.error });
-    return;
-  }
-
-  res.json({
-    success: true,
-    message: "Referral code applied successfully! Bonus added.",
-  });
 });
 
 router.put("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
@@ -249,7 +149,6 @@ router.put("/user/profile", userAuthMiddleware, async (req: AuthRequest, res): P
     phone: user.phone,
     walletBalance: parseFloat(user.walletBalance as string),
     bonusBalance: parseFloat(user.bonusBalance as string),
-    totalReferralEarnings: parseFloat(user.totalReferralEarnings as string),
     isBlocked: user.isBlocked,
     createdAt: user.createdAt.toISOString(),
   });
@@ -304,6 +203,8 @@ const PlaceBidBody = z.object({
   marketopenclose: z.string().optional().default("open-bids"), // Market open/close type
 });
 
+class InsufficientBidBalanceError extends Error {}
+
 // Bids2 Schema - Only single_digit, jodi, and odd_even
 const PlaceBids2Body = z.object({
   marketId: z.number().int().positive(),
@@ -312,8 +213,6 @@ const PlaceBids2Body = z.object({
   number: z.string().min(1).max(10), // single_digit: "2", jodi: "25", odd_even: "0,2,4,6,8"
   marketopenclose: z.string().optional().default("open-bids"),
 });
-
-class InsufficientBidBalanceError extends Error {}
 
 router.post("/user/bids",  userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const parsed = PlaceBidBody.safeParse(req.body);
@@ -552,10 +451,23 @@ router.get("/user/markets2-results", userAuthMiddleware, async (req: AuthRequest
 
 // Deposits Routes
 const CreateGatewayOrderBody = z.object({
-  amount: z.number()
-    .finite()
-    .positive()
-    .refine((amount) => Math.abs(amount * 100 - Math.round(amount * 100)) < 0.000001),
+  amount: z.number().finite().positive()
+    .refine((amount) => Math.abs(amount * 100 - Math.round(amount * 100)) < 0.000001,
+      "Amount must have at most two decimal places"),
+});
+
+router.get("/user/instant-deposit-settings", userAuthMiddleware, async (_req, res): Promise<void> => {
+  const [settings] = await db.select({
+    instantDepositMinAmount: settingsTable.instantDepositMinAmount,
+    instantDepositMaxAmount: settingsTable.instantDepositMaxAmount,
+    instantDepositBonusPercent: settingsTable.instantDepositBonusPercent,
+  }).from(settingsTable).limit(1);
+
+  res.json({
+    minAmount: Number(settings?.instantDepositMinAmount ?? 10),
+    maxAmount: Number(settings?.instantDepositMaxAmount ?? 99_999),
+    bonusPercent: Number(settings?.instantDepositBonusPercent ?? 5),
+  });
 });
 
 router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
@@ -565,10 +477,11 @@ router.post("/user/deposits/create-order", userAuthMiddleware, async (req: AuthR
     return;
   }
 
-  let depositSettings: Pick<
-    typeof settingsTable.$inferSelect,
-    "instantDepositMinAmount" | "instantDepositMaxAmount" | "instantDepositBonusPercent"
-  > | undefined;
+  let depositSettings: {
+    instantDepositMinAmount: string;
+    instantDepositMaxAmount: string;
+    instantDepositBonusPercent: string;
+  } | undefined;
   try {
     [depositSettings] = await db.select({
       instantDepositMinAmount: settingsTable.instantDepositMinAmount,
@@ -722,20 +635,6 @@ const CreateDepositBody = z.object({
   screenshotUrl: z.string().optional(),
 });
 
-function formatUserDeposit(deposit: typeof depositsTable.$inferSelect) {
-  return {
-    id: deposit.id,
-    amount: parseFloat(deposit.amount as string),
-    bonusAmount: Number(deposit.bonusAmount),
-    status: deposit.status,
-    paymentMethod: deposit.paymentMethod,
-    transactionId: deposit.transactionId,
-    screenshotUrl: deposit.screenshotUrl,
-    createdAt: deposit.createdAt.toISOString(),
-    processedAt: deposit.processedAt?.toISOString(),
-  };
-}
-
 router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const parsed = CreateDepositBody.safeParse(req.body);
   if (!parsed.success) {
@@ -745,51 +644,6 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
 
   try {
     const userId = req.userId!;
-    const submittedTransactionId = parsed.data.transactionId?.trim();
-    if (submittedTransactionId) {
-      const [existingGatewayDeposit] = await db.select().from(depositsTable)
-        .where(and(
-          eq(depositsTable.userId, userId),
-          or(
-            eq(depositsTable.gatewayMerchantOrderId, submittedTransactionId),
-            eq(depositsTable.gatewayOrderId, submittedTransactionId),
-          ),
-        ))
-        .limit(1);
-
-      if (existingGatewayDeposit) {
-        if (Number(existingGatewayDeposit.amount) !== parsed.data.amount) {
-          console.warn(`[Deposits] Legacy submission amount differed from gateway deposit ${existingGatewayDeposit.id}`);
-        }
-        res.status(200).json({ deposit: formatUserDeposit(existingGatewayDeposit) });
-        return;
-      }
-    }
-
-    const hasManualPaymentDetails = Boolean(
-      parsed.data.transactionId?.trim() || parsed.data.screenshotUrl?.trim(),
-    );
-
-    if (parsed.data.paymentMethod.trim().toLowerCase() === "upi" && !hasManualPaymentDetails) {
-      const recentGatewayOrderAfter = new Date(Date.now() - 10 * 60 * 1000);
-      const recentGatewayDeposits = await db.select().from(depositsTable)
-        .where(and(
-          eq(depositsTable.userId, userId),
-          eq(depositsTable.amount, parsed.data.amount.toFixed(2)),
-          inArray(depositsTable.status, ["pending", "success"]),
-          isNotNull(depositsTable.gatewayMerchantOrderId),
-          gte(depositsTable.createdAt, recentGatewayOrderAfter),
-        ))
-        .orderBy(desc(depositsTable.createdAt))
-        .limit(2);
-
-      if (recentGatewayDeposits.length === 1) {
-        const [existingGatewayDeposit] = recentGatewayDeposits;
-        res.status(200).json({ deposit: formatUserDeposit(existingGatewayDeposit) });
-        return;
-      }
-    }
-
     const [deposit] = await db.insert(depositsTable)
       .values({
         userId,
@@ -802,7 +656,19 @@ router.post("/user/deposits", userAuthMiddleware, async (req: AuthRequest, res):
       })
       .returning();
 
-    res.status(201).json({ deposit: formatUserDeposit(deposit) });
+    res.status(201).json({
+      deposit: {
+        id: deposit.id,
+        amount: parseFloat(deposit.amount as string),
+        bonusAmount: Number(deposit.bonusAmount),
+        status: deposit.status,
+        paymentMethod: deposit.paymentMethod,
+        transactionId: deposit.transactionId,
+        screenshotUrl: deposit.screenshotUrl,
+        createdAt: deposit.createdAt.toISOString(),
+        processedAt: deposit.processedAt?.toISOString(),
+      },
+    });
   } catch (error) {
     console.error("Error creating deposit:", error);
     res.status(500).json({ error: "Failed to create deposit", details: (error as Error).message });
@@ -1021,6 +887,7 @@ router.get("/user/dashboard", userAuthMiddleware, async (req: AuthRequest, res):
       email: user.email,
       phone: user.phone,
       walletBalance: parseFloat(user.walletBalance as string),
+      bonusBalance: parseFloat(user.bonusBalance as string),
       isBlocked: user.isBlocked,
     },
     stats: {

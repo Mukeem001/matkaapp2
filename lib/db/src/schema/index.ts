@@ -1,7 +1,5 @@
 export { adminsTable } from "./admins";
-export { usersTable } from "./users";
-export { emailOtpsTable } from "./email-otps";
-export { passwordResetOtpsTable } from "./password-reset-otps";
+export { usersTable, referralApplicationsTable, walletTransactionsTable } from "./users";
 export { marketsTable } from "./markets";
 export { markets2Table } from "./markets2";
 export { resultsTable } from "./results";
@@ -16,3 +14,4 @@ export { settingsTable } from "./settings";
 export { scraperLogsTable } from "./scraper_logs";
 export { upiMethodsTable } from "./upi-methods";
 export { apkFilesTable } from "./apk-files";
+export { passwordResetOtpsTable } from "./password-reset-otps";

@@ -2,11 +2,12 @@ import { Router, type IRouter } from "express";
 import bcrypt from "bcryptjs";
 import { db, adminsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { authMiddleware } from "../middlewares/auth.js";
 
 const router: IRouter = Router();
 
 // Seed endpoint - create first admin (use with caution in production!)
-router.post("/setup/seed-admin", async (req, res): Promise<void> => {
+router.post("/setup/seed-admin", authMiddleware, async (req, res): Promise<void> => {
   try {
     console.log("[Setup] Attempting to seed admin account...");
     
@@ -42,10 +43,6 @@ router.post("/setup/seed-admin", async (req, res): Promise<void> => {
         email: admin.email,
         name: admin.name,
       },
-      credentials: {
-        email,
-        password,
-      },
     });
   } catch (error: any) {
     console.error("[Setup] Error:", error);
@@ -57,7 +54,7 @@ router.post("/setup/seed-admin", async (req, res): Promise<void> => {
 });
 
 // Reset admin credentials (if admin exists)
-router.post("/setup/reset-admin", async (req, res): Promise<void> => {
+router.post("/setup/reset-admin", authMiddleware, async (req, res): Promise<void> => {
   try {
     console.log("[Setup] Attempting to reset admin credentials...");
     
@@ -88,10 +85,6 @@ router.post("/setup/reset-admin", async (req, res): Promise<void> => {
         id: updated.id,
         email: updated.email,
         name: updated.name,
-      },
-      newCredentials: {
-        email,
-        password: newPassword,
       },
     });
   } catch (error: any) {

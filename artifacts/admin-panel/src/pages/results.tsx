@@ -70,7 +70,7 @@ export default function Results() {
           <CardHeader className="bg-muted/30 border-b border-border/50">
             <CardTitle className="text-lg">New Result</CardTitle>
           </CardHeader>
-          <CardContent className="p-6">
+          <CardContent className="p-4 sm:p-6">
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <div className="space-y-2">
                 <Label>Market</Label>

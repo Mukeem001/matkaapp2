@@ -308,7 +308,10 @@ export async function customFetch<T = unknown>(
   // Build full URL with API base URL for relative paths
   let fullUrl = resolveUrl(input);
   if (fullUrl.startsWith("/")) {
-    let apiUrl = String(((import.meta as any).env?.VITE_API_URL) || "").trim();
+    const viteEnv = (import.meta as any).env;
+    let apiUrl = viteEnv?.DEV
+      ? ""
+      : String(viteEnv?.VITE_API_URL || "").trim();
 
     // Normalize trailing slash
     apiUrl = apiUrl.replace(/\/+$/, "");

@@ -4,19 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  postcss-selector-parser: ^6.1.6
-
 importers:
 
   .:
     dependencies:
       '@tailwindcss/vite':
         specifier: ^4.1.14
-        version: 4.3.5(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4))
+        version: 4.3.5(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1))
       '@vitejs/plugin-react':
         specifier: ^6.0.1
-        version: 6.4.0(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4))
+        version: 6.4.0(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1))
       '@workspace/api-client-react':
         specifier: file:../../lib/api-client-react
         version: file:../../lib/api-client-react(@types/react@19.3.4)(react@19.2.4)
@@ -31,7 +28,7 @@ importers:
         version: 4.3.5
       vite:
         specifier: ^8.4.6
-        version: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4)
+        version: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1)
     devDependencies:
       '@hookform/resolvers':
         specifier: ^3.10.0
@@ -184,8 +181,8 @@ importers:
         specifier: ^2.4.0
         version: 2.6.2
       terser:
-        specifier: ^5.51.4
-        version: 5.51.4
+        specifier: ^5.46.1
+        version: 5.46.1
       tw-animate-css:
         specifier: ^1.4.0
         version: 1.5.0
@@ -240,6 +237,9 @@ packages:
 
   '@jridgewell/source-map@0.3.11':
     resolution: {integrity: sha512-ZMp1V8ZFcPG5dIWnQLr3NSI1MiCU7UETdS/A0G8V/XWHvJv3ZsFqutJn1Y5RPmAPX6F3BiE397OqveU/9NCuIA==}
+
+  '@jridgewell/sourcemap-codec@1.5.5':
+    resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
@@ -1166,6 +1166,11 @@ packages:
   commander@2.20.3:
     resolution: {integrity: sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ==}
 
+  cssesc@3.0.0:
+    resolution: {integrity: sha512-/Tb/JcjK111nNScGob5MNtsntNM1aCNUDipB/TkwZFhyDrrE47SOx/18wF2bbjgc3ZzCSKW1T5nt5EbFoAz/Vg==}
+    engines: {node: '>=4'}
+    hasBin: true
+
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
@@ -1439,8 +1444,8 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  postcss-selector-parser@6.1.6:
-    resolution: {integrity: sha512-BK87/Qgti3DIcgS2PaCVoteFIkjIFvCJBizZDIVSjdlFNg4Jv+SRqbN2JONb/qQUH4ZFqfXYF+izg15W2HVRvA==}
+  postcss-selector-parser@6.0.10:
+    resolution: {integrity: sha512-IQ7TZdoaqbT+LCpShg46jnZVlhWD2w6iQYAcYXfHARZ7X1t/UGhhceQDs5X0cGqKvYlHNOuv7Oa1xmb0oQuA3w==}
     engines: {node: '>=4'}
 
   postcss@8.5.35:
@@ -1588,8 +1593,8 @@ packages:
     resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
     engines: {node: '>=6'}
 
-  terser@5.51.4:
-    resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
+  terser@5.46.1:
+    resolution: {integrity: sha512-vzCjQO/rgUuK9sf8VJZvjqiqiHFaZLnOiimmUuOKODxWL8mm/xua7viT7aqX7dgPY60otQjUotzFMmCB4VdmqQ==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -1726,7 +1731,7 @@ snapshots:
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
-      '@jridgewell/sourcemap-codec': 1.6.0
+      '@jridgewell/sourcemap-codec': 1.5.5
       '@jridgewell/trace-mapping': 0.3.31
 
   '@jridgewell/remapping@2.3.5':
@@ -1741,12 +1746,14 @@ snapshots:
       '@jridgewell/gen-mapping': 0.3.13
       '@jridgewell/trace-mapping': 0.3.31
 
+  '@jridgewell/sourcemap-codec@1.5.5': {}
+
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
   '@jridgewell/trace-mapping@0.3.31':
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
-      '@jridgewell/sourcemap-codec': 1.6.0
+      '@jridgewell/sourcemap-codec': 1.5.5
 
   '@oxc-project/types@0.164.0': {}
 
@@ -2534,15 +2541,15 @@ snapshots:
 
   '@tailwindcss/typography@0.5.20(tailwindcss@4.3.5)':
     dependencies:
-      postcss-selector-parser: 6.1.6
+      postcss-selector-parser: 6.0.10
       tailwindcss: 4.3.5
 
-  '@tailwindcss/vite@4.3.5(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4))':
+  '@tailwindcss/vite@4.3.5(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4)
+      vite: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1)
 
   '@tanstack/query-core@5.108.9': {}
 
@@ -2589,10 +2596,10 @@ snapshots:
     dependencies:
       csstype: 3.2.4
 
-  '@vitejs/plugin-react@6.4.0(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4))':
+  '@vitejs/plugin-react@6.4.0(vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1))':
     dependencies:
       '@rolldown/pluginutils': 1.1.2
-      vite: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4)
+      vite: 8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1)
 
   '@workspace/api-client-react@file:../../lib/api-client-react(@types/react@19.3.4)(react@19.2.4)':
     dependencies:
@@ -2624,6 +2631,8 @@ snapshots:
       - '@types/react-dom'
 
   commander@2.20.3: {}
+
+  cssesc@3.0.0: {}
 
   csstype@3.2.4: {}
 
@@ -2823,8 +2832,9 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  postcss-selector-parser@6.1.6:
+  postcss-selector-parser@6.0.10:
     dependencies:
+      cssesc: 3.0.0
       util-deprecate: 1.0.2
 
   postcss@8.5.35:
@@ -2982,7 +2992,7 @@ snapshots:
 
   tapable@2.3.6: {}
 
-  terser@5.51.4:
+  terser@5.46.1:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.16.0
@@ -3049,7 +3059,7 @@ snapshots:
       d3-time: 3.1.1
       d3-timer: 3.0.2
 
-  vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.51.4):
+  vite@8.4.6(@types/node@25.9.13)(jiti@2.7.0)(terser@5.46.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -3061,7 +3071,7 @@ snapshots:
       fsevents: 2.3.3
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
-      terser: 5.51.4
+      terser: 5.46.1
 
   wouter@3.13.0(react@19.2.4):
     dependencies:

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { toIsoDateBoundary } from "@/lib/date-filter-utils";
 
 type DateFilterType = 'today' | 'yesterday' | 'last3days' | 'last7days' | 'lastMonth' | 'custom' | null;
 
@@ -24,8 +25,8 @@ export default function Withdrawals() {
   if (dateFilterType && dateFilterType !== 'custom') {
     queryParams.createdType = dateFilterType;
   } else if (dateFilterType === 'custom') {
-    if (customDateFrom) queryParams.createdAfter = new Date(customDateFrom).toISOString();
-    if (customDateTo) queryParams.createdBefore = new Date(customDateTo).toISOString();
+    if (customDateFrom) queryParams.createdAfter = toIsoDateBoundary(customDateFrom, "start");
+    if (customDateTo) queryParams.createdBefore = toIsoDateBoundary(customDateTo, "end");
   }
 
   const { data: withdrawals, isLoading, error } = useGetWithdrawals(queryParams);
@@ -174,7 +175,10 @@ export default function Withdrawals() {
               <Input 
                 type="date" 
                 value={customDateFrom}
-                onChange={(e) => setCustomDateFrom(e.target.value)}
+                onChange={(e) => {
+                  setCustomDateFrom(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="rounded-lg h-9"
               />
             </div>
@@ -183,7 +187,10 @@ export default function Withdrawals() {
               <Input 
                 type="date" 
                 value={customDateTo}
-                onChange={(e) => setCustomDateTo(e.target.value)}
+                onChange={(e) => {
+                  setCustomDateTo(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="rounded-lg h-9"
               />
             </div>

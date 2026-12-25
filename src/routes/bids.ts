@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { sql, eq, and, gte, lte, desc } from "drizzle-orm";
+import { sql, eq, and, gte, lte, desc, ilike } from "drizzle-orm";
 import { format } from "date-fns";
 import { db, bidsTable, usersTable, marketsTable, resultsTable, gameRatesTable } from "@workspace/db";
 import { GetBidsQueryParams } from "@workspace/api-zod";
@@ -43,7 +43,7 @@ function getDateRangeForType(type: string): { from: Date; to: Date } | null {
       // Today in IST: 00:00:00 to 23:59:59 IST
       // Which is: (today - 5:30) to (today + 18:30) in UTC
       const startIST = new Date(`${todayIST}T00:00:00Z`);
-      const endIST = new Date(`${todayIST}T23:59:59Z`);
+      const endIST = new Date(`${todayIST}T23:59:59.999Z`);
       return { 
         from: new Date(startIST.getTime() - istOffset), 
         to: new Date(endIST.getTime() - istOffset) 
@@ -58,7 +58,7 @@ function getDateRangeForType(type: string): { from: Date; to: Date } | null {
       const yesterdayIST = `${yYear}-${yMonth}-${yDay}`;
       
       const startIST = new Date(`${yesterdayIST}T00:00:00Z`);
-      const endIST = new Date(`${yesterdayIST}T23:59:59Z`);
+      const endIST = new Date(`${yesterdayIST}T23:59:59.999Z`);
       return { 
         from: new Date(startIST.getTime() - istOffset), 
         to: new Date(endIST.getTime() - istOffset) 
@@ -73,7 +73,7 @@ function getDateRangeForType(type: string): { from: Date; to: Date } | null {
       const last3StartIST = `${s3Year}-${s3Month}-${s3Day}`;
       
       const startIST = new Date(`${last3StartIST}T00:00:00Z`);
-      const endIST = new Date(`${todayIST}T23:59:59Z`);
+      const endIST = new Date(`${todayIST}T23:59:59.999Z`);
       return { 
         from: new Date(startIST.getTime() - istOffset), 
         to: new Date(endIST.getTime() - istOffset) 
@@ -88,7 +88,7 @@ function getDateRangeForType(type: string): { from: Date; to: Date } | null {
       const last7StartIST = `${s7Year}-${s7Month}-${s7Day}`;
       
       const startIST = new Date(`${last7StartIST}T00:00:00Z`);
-      const endIST = new Date(`${todayIST}T23:59:59Z`);
+      const endIST = new Date(`${todayIST}T23:59:59.999Z`);
       return { 
         from: new Date(startIST.getTime() - istOffset), 
         to: new Date(endIST.getTime() - istOffset) 
@@ -96,13 +96,12 @@ function getDateRangeForType(type: string): { from: Date; to: Date } | null {
     }
 
     case "lastMonth": {
-      const monthStartDate = new Date(istDate.getUTCFullYear(), istDate.getUTCMonth(), 1);
-      const mYear = monthStartDate.getUTCFullYear();
-      const mMonth = String(monthStartDate.getUTCMonth() + 1).padStart(2, '0');
+      const mYear = istDate.getUTCFullYear();
+      const mMonth = String(istDate.getUTCMonth() + 1).padStart(2, '0');
       const lastMonthIST = `${mYear}-${mMonth}-01`;
       
       const startIST = new Date(`${lastMonthIST}T00:00:00Z`);
-      const endIST = new Date(`${todayIST}T23:59:59Z`);
+      const endIST = new Date(`${todayIST}T23:59:59.999Z`);
       return { 
         from: new Date(startIST.getTime() - istOffset), 
         to: new Date(endIST.getTime() - istOffset) 
@@ -123,6 +122,10 @@ router.get("/bids", authMiddleware, async (req, res): Promise<void> => {
     const createdAfter = (req.query.createdAfter as string) || undefined;
     const createdBefore = (req.query.createdBefore as string) || undefined;
     const userId = (req.query.userId as string) || undefined;
+    const status = (req.query.status as string) || undefined;
+    const marketName = (req.query.marketName as string) || undefined;
+    const userName = (req.query.userName as string) || undefined;
+    const userPhone = (req.query.userPhone as string) || undefined;
     const offset = (page - 1) * limit;
 
     console.log(`[Bids API] Fetching page ${page}, limit ${limit}, offset ${offset}`);
@@ -136,6 +139,19 @@ router.get("/bids", authMiddleware, async (req, res): Promise<void> => {
       if (!isNaN(userIdNum)) {
         conditions.push(eq(bidsTable.userId, userIdNum));
       }
+    }
+
+    if (status && status !== "all") {
+      conditions.push(eq(bidsTable.status, status));
+    }
+    if (marketName?.trim()) {
+      conditions.push(ilike(bidsTable.marketName, `%${marketName.trim()}%`));
+    }
+    if (userName?.trim()) {
+      conditions.push(ilike(usersTable.name, `%${userName.trim()}%`));
+    }
+    if (userPhone?.trim()) {
+      conditions.push(ilike(usersTable.phone, `%${userPhone.trim()}%`));
     }
     
     if (createdType && createdType !== "custom") {
@@ -183,9 +199,11 @@ router.get("/bids", authMiddleware, async (req, res): Promise<void> => {
       .limit(limit)
       .offset(offset);
 
-    const totalResult = whereCondition
-      ? await db.select({ count: sql`count(*)` }).from(bidsTable).where(whereCondition)
-      : await db.select({ count: sql`count(*)` }).from(bidsTable);
+    const totalResult = await db
+      .select({ count: sql`count(*)` })
+      .from(bidsTable)
+      .leftJoin(usersTable, eq(bidsTable.userId, usersTable.id))
+      .where(whereCondition);
 
     console.log(`[Bids Filter] Found ${bidsResult.length} bids out of ${totalResult[0]?.count ?? 0} total`);
 
@@ -472,7 +490,7 @@ router.patch("/bids/:id", authMiddleware, async (req, res): Promise<void> => {
  * Emergency endpoint to fix bid 103
  * Creates result entry if needed, then processes the bid
  */
-router.post("/fix-and-process/:bidId", async (req, res): Promise<void> => {
+router.post("/fix-and-process/:bidId", authMiddleware, async (req, res): Promise<void> => {
   try {
     const bidId = parseInt(req.params.bidId as string, 10);
     
@@ -581,7 +599,7 @@ router.post("/fix-and-process/:bidId", async (req, res): Promise<void> => {
  * GET /bids/debug/pending
  * Debug endpoint to check all pending bids (no auth required)
  */
-router.get("/debug/pending", async (req, res): Promise<void> => {
+router.get("/debug/pending", authMiddleware, async (req, res): Promise<void> => {
   try {
     const pendingBids = await db
       .select({
@@ -632,7 +650,7 @@ router.get("/debug/pending", async (req, res): Promise<void> => {
  * No auth required - for manual intervention when auto-process doesn't pick up
  * Looks for the most recent result regardless of date
  */
-router.post("/manual-process/:marketId", async (req, res): Promise<void> => {
+router.post("/manual-process/:marketId", authMiddleware, async (req, res): Promise<void> => {
   try {
     const marketId = parseInt(req.params.marketId as string, 10);
 
@@ -783,7 +801,7 @@ router.post("/manual-process/:marketId", async (req, res): Promise<void> => {
  * Automatically process all pending bids that have market results available
  * No auth required - can be called by scheduler/cron
  */
-router.post("/auto-process", async (req, res): Promise<void> => {
+router.post("/auto-process", authMiddleware, async (req, res): Promise<void> => {
   try {
     console.log("[Auto Process] Starting auto-process of pending bids...");
 
@@ -971,7 +989,7 @@ router.post("/auto-process", async (req, res): Promise<void> => {
  * Process all pending bids for a specific market that has declared results
  * Manually trigger bid processing by market
  */
-router.post("/process-market/:marketId", async (req, res): Promise<void> => {
+router.post("/process-market/:marketId", authMiddleware, async (req, res): Promise<void> => {
   try {
     const marketId = parseInt(req.params.marketId as string, 10);
     if (isNaN(marketId)) {
@@ -1138,7 +1156,7 @@ router.post("/process-market/:marketId", async (req, res): Promise<void> => {
  * Admin endpoint to mark bids as lost (for emergency fixes)
  * Body: { bidIds: [111, 125] }
  */
-router.post("/admin/bids/mark-lost", async (req, res): Promise<void> => {
+router.post("/admin/bids/mark-lost", authMiddleware, async (req, res): Promise<void> => {
   try {
     const { bidIds } = req.body;
 
@@ -1182,7 +1200,7 @@ router.post("/admin/bids/mark-lost", async (req, res): Promise<void> => {
  * Force process all pending bids for a specific market (no auth required)
  * Useful when scheduler hasn't run yet or for immediate processing
  */
-router.post("/force-process-market/:marketId", async (req, res): Promise<void> => {
+router.post("/force-process-market/:marketId", authMiddleware, async (req, res): Promise<void> => {
   try {
     const marketId = parseInt(req.params.marketId as string, 10);
     if (isNaN(marketId)) {

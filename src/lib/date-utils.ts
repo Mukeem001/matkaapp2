@@ -57,6 +57,34 @@ export function getYesterdayDateIST(): string {
   return yesterday.toISOString().slice(0, 10);
 }
 
+export function getDateRangeIST(type: string): { from: Date; to: Date } | null {
+  const now = new Date();
+  const istParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(istParts.map(part => [part.type, part.value]));
+  const todayUtc = Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day));
+  const oneDay = 24 * 60 * 60 * 1000;
+  const istOffset = 5.5 * 60 * 60 * 1000;
+  const daysBack: Record<string, number> = {
+    today: 0,
+    yesterday: 1,
+    last3days: 2,
+    last7days: 6,
+    lastMonth: 30,
+  };
+  const offset = daysBack[type];
+  if (offset === undefined) return null;
+
+  return {
+    from: new Date(todayUtc - offset * oneDay - istOffset),
+    to: new Date(todayUtc + oneDay - 1 - istOffset),
+  };
+}
+
 /**
  * Get today's start of day (00:00:00) in IST
  */
@@ -110,10 +138,10 @@ export function isMarketClosed(marketCloseTime: string): boolean {
   try {
     const now = getNowIST();
     const { hours: closeHour, minutes: closeMinute } = parseTimeString(marketCloseTime);
-    
+
     const nowHour = now.getUTCHours();
     const nowMinute = now.getUTCMinutes();
-    
+
     // Convert both times to minutes for easier comparison
     const currentTimeInMinutes = nowHour * 60 + nowMinute;
     const closeTimeInMinutes = closeHour * 60 + closeMinute;

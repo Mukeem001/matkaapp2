@@ -14,7 +14,7 @@ export default function Dashboard() {
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-pulse">
+      <div className="grid grid-cols-1 min-[375px]:grid-cols-2 lg:grid-cols-3 gap-6 animate-pulse">
         {[...Array(6)].map((_, i) => (
           <div key={i} className="h-32 bg-muted rounded-2xl" />
         ))}
@@ -58,7 +58,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-4 sm:space-y-6 lg:space-y-8">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-6">
+      <div className="grid grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-6">
         {statCards.map((stat, i) => (
           <motion.div
             key={stat.title}
@@ -67,13 +67,13 @@ export default function Dashboard() {
             transition={{ delay: i * 0.1 }}
           >
             <Card className="border-none shadow-sm hover:shadow-md transition-shadow duration-300">
-              <CardContent className="p-6 flex items-center gap-4">
-                <div className={`p-4 rounded-2xl ${stat.bg} ${stat.color}`}>
-                  <stat.icon className="w-7 h-7" />
+              <CardContent className="p-4 sm:p-6 flex items-center gap-3 sm:gap-4 min-w-0">
+                <div className={`p-3 sm:p-4 rounded-2xl shrink-0 ${stat.bg} ${stat.color}`}>
+                  <stat.icon className="w-6 h-6 sm:w-7 sm:h-7" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-medium text-muted-foreground">{stat.title}</p>
-                  <h3 className="text-3xl font-display font-bold text-foreground mt-1">{stat.value}</h3>
+                  <h3 className="text-2xl sm:text-3xl font-display font-bold text-foreground mt-1 break-words">{stat.value}</h3>
                 </div>
               </CardContent>
             </Card>

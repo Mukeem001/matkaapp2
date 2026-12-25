@@ -46,7 +46,7 @@ router.put("/markets2/:id/auto-config", authMiddleware, async (req, res): Promis
   res.json(formatMarkets2(market));
 });
 
-router.post("/markets2/:id/fetch-now", async (req, res): Promise<void> => {
+router.post("/markets2/:id/fetch-now", authMiddleware, async (req, res): Promise<void> => {
   const params = FetchMarketResultNowParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid ID" });
@@ -71,7 +71,7 @@ router.post("/markets2/:id/fetch-now", async (req, res): Promise<void> => {
   }
 });
 
-router.get("/markets2/:id/live-results", async (req, res): Promise<void> => {
+router.get("/markets2/:id/live-results", authMiddleware, async (req, res): Promise<void> => {
   console.log("[M2][LIVE] Request received", req.params);
 
   const params = FetchMarketResultNowParams.safeParse(req.params);

@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { db, withdrawalsTable, usersTable } from "@workspace/db";
 import { ApproveWithdrawalParams, RejectWithdrawalParams } from "@workspace/api-zod";
 import { authMiddleware } from "../middlewares/auth.js";
+import { getDateRangeIST } from "../lib/date-utils.js";
 
 const router: IRouter = Router();
 
@@ -21,49 +22,21 @@ const formatWithdrawal = (w: typeof withdrawalsTable.$inferSelect, userName: str
   processedAt: w.processedAt?.toISOString() ?? null,
 });
 
-function getDateRangeForType(type: string): { from: Date; to: Date } | null {
-  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-
-  switch (type) {
-    case 'today':
-      return { from: today, to: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'yesterday':
-      return { from: yesterday, to: today };
-    case 'last3days':
-      const last3 = new Date(today);
-      last3.setDate(last3.getDate() - 3);
-      return { from: last3, to: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'last7days':
-      const last7 = new Date(today);
-      last7.setDate(last7.getDate() - 7);
-      return { from: last7, to: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    case 'lastMonth':
-      const lastMonth = new Date(today);
-      lastMonth.setMonth(lastMonth.getMonth() - 1);
-      return { from: lastMonth, to: new Date(today.getTime() + 24 * 60 * 60 * 1000) };
-    default:
-      return null;
-  }
-}
-
 router.get("/withdrawals", authMiddleware, async (req, res): Promise<void> => {
   const { createdType, createdAfter, createdBefore, userId } = req.query;
   
   const conditions: any[] = [];
   
   // Add userId filter if provided
-  if (userId) {
-    const userIdNum = typeof userId === 'string' ? parseInt(userId, 10) : userId;
-    if (!isNaN(userIdNum)) {
+  if (typeof userId === "string") {
+    const userIdNum = Number(userId);
+    if (Number.isSafeInteger(userIdNum)) {
       conditions.push(eq(withdrawalsTable.userId, userIdNum));
     }
   }
   
   if (createdType && createdType !== 'undefined') {
-    const range = getDateRangeForType(createdType as string);
+    const range = getDateRangeIST(createdType as string);
     if (range) {
       conditions.push(gte(withdrawalsTable.createdAt, range.from));
       conditions.push(lte(withdrawalsTable.createdAt, range.to));

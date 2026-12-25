@@ -7,13 +7,11 @@ import { eq } from "drizzle-orm";
 import path from "path";
 
 const app: Express = express();
+app.set("trust proxy", 1);
 const landingPageDirectory = path.resolve(process.cwd(), "landing-page");
 
 // ✅ Security and Performance Headers
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
   res.header('X-Content-Type-Options', 'nosniff');
   res.header('X-Frame-Options', 'DENY');
   
@@ -67,7 +65,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Device-Id'],
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -138,6 +136,15 @@ app.get("/api/app/check-update", async (_req, res): Promise<void> => {
       error: "Failed to check updates",
     });
   }
+});
+
+app.use((_req, res) => {
+  res.status(404).json({ error: "Not found" });
+});
+
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error("[Unhandled API Error]", error);
+  res.status(500).json({ error: "Internal server error" });
 });
 
 // ✅ Scheduler

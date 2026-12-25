@@ -1,11 +1,8 @@
 {
-  "buildCommand": "npm run build",
-  "outputDirectory": "artifacts/admin-panel/dist",
+  "buildCommand": "cd artifacts/admin-panel && npm run build",
+  "outputDirectory": "artifacts/admin-panel/dist/public",
   "env": {
-    "VITE_API_URL": {
-      "description": "API server URL",
-      "value": "https://api.your-domain.com"
-    }
+    "VITE_API_URL": "https://matka-api-server-3xgu.onrender.com"
   },
-  "ignoreCommand": "if [[ $VERCEL_ENV == \"production\" ]] ; then return 0; else return 1; fi"
+  "ignoreCommand": "if [[ $VERCEL_ENV == \"production\" ]] ; then exit 0; else exit 1; fi"
 }

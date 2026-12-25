@@ -41,8 +41,8 @@ type AutoConfigForm = z.infer<typeof autoConfigSchema>;
 
 const marketSchema = z.object({
   name: z.string().min(1, "Name is required"),
-  openTime: z.string().min(1, "Open time is required"),
-  closeTime: z.string().min(1, "Close time is required"),
+  openTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Select a valid open time"),
+  closeTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Select a valid close time"),
   holidayDay: z.string().nullable(),
   isActive: z.boolean(),
 });
@@ -70,12 +70,24 @@ function MarketDialog({ market, open, setOpen, onSave }: { market?: Market | nul
     resolver: zodResolver(marketSchema),
     defaultValues: {
       name: market?.name || "",
-      openTime: market?.openTime || "09:00",
-      closeTime: market?.closeTime || "21:00",
+      openTime: parseTimeTo24Hour(market?.openTime || "09:00"),
+      closeTime: parseTimeTo24Hour(market?.closeTime || "21:00"),
       holidayDay: market?.holidayDay ?? null,
       isActive: market?.isActive ?? true,
     },
   });
+  const { reset } = form;
+
+  useEffect(() => {
+    if (!open) return;
+    reset({
+      name: market?.name || "",
+      openTime: parseTimeTo24Hour(market?.openTime || "09:00"),
+      closeTime: parseTimeTo24Hour(market?.closeTime || "21:00"),
+      holidayDay: market?.holidayDay ?? null,
+      isActive: market?.isActive ?? true,
+    });
+  }, [market, open, reset]);
 
   const handleSubmit = async (data: MarketForm) => {
     setIsSaving(true);
@@ -92,7 +104,7 @@ function MarketDialog({ market, open, setOpen, onSave }: { market?: Market | nul
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="w-[95%] max-w-[425px] sm:max-w-[425px] p-4 sm:p-6">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-[425px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="text-lg sm:text-xl">{market ? "Edit Market" : "Add New Market"}</DialogTitle>
         </DialogHeader>
@@ -101,26 +113,20 @@ function MarketDialog({ market, open, setOpen, onSave }: { market?: Market | nul
             <Label className="text-xs sm:text-sm">Market Name</Label>
             <Input {...form.register("name")} placeholder="e.g. KALYAN" className="rounded-xl h-8 sm:h-9 text-xs sm:text-sm" />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <div className="space-y-2">
               <Label className="text-xs sm:text-sm">Open Time</Label>
-              <Input
-                type="text"
-                value={formatTime12Hour(form.watch("openTime"))}
-                onChange={(event) => form.setValue("openTime", parseTimeTo24Hour(event.target.value), { shouldValidate: true })}
-                placeholder="9:00 AM"
-                className="rounded-xl h-8 sm:h-9 text-xs sm:text-sm"
-              />
+              <Input type="time" step="60" {...form.register("openTime")} className="w-full min-w-0 rounded-xl h-11 text-sm" />
+              {form.formState.errors.openTime && (
+                <p className="text-xs text-destructive">{form.formState.errors.openTime.message}</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label className="text-xs sm:text-sm">Close Time</Label>
-              <Input
-                type="text"
-                value={formatTime12Hour(form.watch("closeTime"))}
-                onChange={(event) => form.setValue("closeTime", parseTimeTo24Hour(event.target.value), { shouldValidate: true })}
-                placeholder="9:00 PM"
-                className="rounded-xl h-8 sm:h-9 text-xs sm:text-sm"
-              />
+              <Input type="time" step="60" {...form.register("closeTime")} className="w-full min-w-0 rounded-xl h-11 text-sm" />
+              {form.formState.errors.closeTime && (
+                <p className="text-xs text-destructive">{form.formState.errors.closeTime.message}</p>
+              )}
             </div>
           </div>
           <div className="flex items-center justify-between p-2 sm:p-4 rounded-xl border border-border/50 bg-muted/30">
@@ -181,7 +187,7 @@ function AutoConfigDialog({ market, open, setOpen, onSave }: { market: Market; o
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="w-[95%] max-w-[480px] sm:max-w-[480px] p-4 sm:p-6">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-[480px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="text-lg sm:text-xl">Auto-Update Config — {market.name}</DialogTitle>
         </DialogHeader>
@@ -216,7 +222,7 @@ function AutoConfigDialog({ market, open, setOpen, onSave }: { market: Market; o
   );
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+const API_BASE_URL = import.meta.env.DEV ? "" : (import.meta.env.VITE_API_URL || "http://localhost:3000");
 
 export default function Markets2() {
   const { toast } = useToast();

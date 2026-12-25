@@ -1,7 +1,17 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "matka-admin-secret-key-2024";
+const JWT_SECRET = process.env.JWT_SECRET;
+
+function getJwtSecret(): string {
+  if (JWT_SECRET) {
+    return JWT_SECRET;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET must be configured in production");
+  }
+  return "matka-local-development-secret";
+}
 
 export interface AuthRequest extends Request {
   adminId?: number;
@@ -17,7 +27,7 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
 
   const token = authHeader.slice(7);
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { adminId: number };
+    const decoded = jwt.verify(token, getJwtSecret()) as { adminId: number };
     req.adminId = decoded.adminId;
     next();
   } catch {
@@ -34,7 +44,7 @@ export function userAuthMiddleware(req: AuthRequest, res: Response, next: NextFu
 
   const token = authHeader.slice(7);
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId: number };
+    const decoded = jwt.verify(token, getJwtSecret()) as { userId: number };
     req.userId = decoded.userId;
     next();
   } catch {
@@ -43,9 +53,9 @@ export function userAuthMiddleware(req: AuthRequest, res: Response, next: NextFu
 }
 
 export function signToken(adminId: number): string {
-  return jwt.sign({ adminId }, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign({ adminId }, getJwtSecret(), { expiresIn: "7d" });
 }
 
 export function signUserToken(userId: number): string {
-  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign({ userId }, getJwtSecret(), { expiresIn: "7d" });
 }

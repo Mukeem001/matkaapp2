@@ -1,6 +1,6 @@
 import { Router, type IRouter, Request, Response } from "express";
 import { db, bids2Table, markets2Table, usersTable } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
 import { allocateBetFunds } from "../lib/bid-processor.js";
 
@@ -324,7 +324,6 @@ router.get("/bids2", userAuthMiddleware, async (req: AuthRequest, res: Response)
       betType: b.betType,
       number: b.number,
       amount: parseFloat(b.amount),
-      bonusAmount: parseFloat(b.bonusAmount),
       multiplier: b.multiplier,
       status: b.status,
       winAmount: b.winAmount ? parseFloat(b.winAmount) : 0,
@@ -385,6 +384,7 @@ router.get("/bids2/:bidId", userAuthMiddleware, async (req: AuthRequest, res: Re
         betType: bid.betType,
         number: bid.number,
         amount: parseFloat(bid.amount),
+        bonusAmount: parseFloat(bid.bonusAmount),
         multiplier: bid.multiplier,
         status: bid.status,
         winAmount: bid.winAmount ? parseFloat(bid.winAmount) : 0,
@@ -406,6 +406,7 @@ router.get("/bids2/:bidId", userAuthMiddleware, async (req: AuthRequest, res: Re
 router.get("/bids2/market/:marketId", userAuthMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const marketId = parseInt(req.params.marketId as string);
+    const userId = req.userId;
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 50));
 
@@ -415,7 +416,10 @@ router.get("/bids2/market/:marketId", userAuthMiddleware, async (req: AuthReques
     }
 
     const allBids = await db.select().from(bids2Table)
-      .where(eq(bids2Table.marketId, marketId));
+      .where(and(
+        eq(bids2Table.marketId, marketId),
+        eq(bids2Table.userId, userId),
+      ));
 
     const total = allBids.length;
     const start = (page - 1) * limit;
@@ -428,6 +432,7 @@ router.get("/bids2/market/:marketId", userAuthMiddleware, async (req: AuthReques
       betType: b.betType,
       number: b.number,
       amount: parseFloat(b.amount),
+      bonusAmount: parseFloat(b.bonusAmount),
       multiplier: b.multiplier,
       status: b.status,
       winAmount: b.winAmount ? parseFloat(b.winAmount) : 0,

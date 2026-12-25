@@ -5,7 +5,7 @@ services:
     plan: free
     runtime: node-20
     region: oregon
-    buildCommand: "npm install --legacy-peer-deps && npx tsc --build tsconfig.json && cd lib/db && npm run push && npm run transfer-bonus-to-wallet"
+    buildCommand: "npm install --legacy-peer-deps && npx tsc --build tsconfig.json && cd lib/db && npm run push"
     startCommand: "npm start"
     healthCheckPath: /api/healthz
     healthCheckInterval: 300
@@ -20,21 +20,13 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
-      - key: PAY_GATEWAY_URL
-        value: https://my-own-payment-gateway.onrender.com
-      - key: PAY_GATEWAY_API_KEY
-        sync: false
-      - key: PAY_GATEWAY_TOKEN_ENCRYPTION_KEY
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
-      - key: RESEND_FROM_EMAIL
-        value: otp@newbrainquiz.online
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
-        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: FRONTEND_URL_WWW
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: otp@newbrainquiz.online
+      - key: RESEND_API_KEY
         sync: false
       - key: KEEP_ALIVE_URL
         value: https://matka-api-server-3xgu.onrender.com/
