@@ -1,7 +1,6 @@
 import express, { type Express } from "express";
 import cors from "cors";
 import router from "./routes/index.js";
-import { startScheduler } from "./lib/scheduler.js";
 import { db, apkFilesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import path from "path";
@@ -120,8 +119,5 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   console.error("[Unhandled API Error]", error);
   res.status(500).json({ error: "Internal server error" });
 });
-
-// ✅ Scheduler
-startScheduler();
 
 export default app;
