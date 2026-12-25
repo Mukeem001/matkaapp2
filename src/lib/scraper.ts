@@ -129,6 +129,7 @@ export interface ScrapedResult {
 interface DpBossScrapedResult extends ScrapedResult {
   source?: "final" | "live";
   state?: "loading";
+  failureReason?: string;
 }
 
 export interface ScrapedResultWithYesterday extends ScrapedResult {
@@ -526,15 +527,20 @@ export async function scrapeDpBossTax(
       if (!value || /^(?:loading(?:\.{0,3})?|[-*]+)$/i.test(value)) {
         return { source: "live", state: "loading" };
       }
-      return { source: "live" };
+      return {
+        source: "live",
+        failureReason: `DPBoss returned an unrecognized live result for "${marketName}": "${value}"`,
+      };
     }
 
     logM1(`No current DPBOSS live row found for ${marketName}`);
-    return {};
+    return {
+      failureReason: `No current DPBoss live result row matched market "${marketName}"${opts?.allowFinalResult ? "; no final result was available either" : ""}`,
+    };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     errorM1(`Error fetching ${sourceUrl} for ${marketName}: ${errorMsg}`);
-    return {};
+    return { failureReason: `Could not fetch or parse DPBoss results: ${errorMsg}` };
   }
 }
 
@@ -991,6 +997,34 @@ function normalizeResultField(value: unknown, options?: { fallback?: string; max
   return normalized || fallback;
 }
 
+async function recordMarketFetchFailure(
+  market: typeof marketsTable.$inferSelect,
+  sourceUrl: string,
+  errorMessage: string,
+): Promise<void> {
+  errorM1(`${market.name}: ${errorMessage}`);
+
+  try {
+    await db.update(marketsTable)
+      .set({ fetchError: errorMessage })
+      .where(eq(marketsTable.id, market.id));
+  } catch (error) {
+    console.error(`[M1] Could not update fetchError for ${market.name}:`, error);
+  }
+
+  try {
+    await db.insert(scraperLogsTable).values({
+      marketId: market.id,
+      marketName: market.name,
+      sourceUrl,
+      success: false,
+      errorMessage,
+    });
+  } catch (error) {
+    console.error(`[M1] Could not persist scraper failure log for ${market.name}:`, error);
+  }
+}
+
 export async function fetchAndUpdateMarketResult(
   marketId: number
 ) {
@@ -1017,16 +1051,7 @@ export async function fetchAndUpdateMarketResult(
     });
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : String(err);
-    logM1(`❌ ERROR: ${errorMessage}`);
-
-    await db.insert(scraperLogsTable).values({
-      marketId: market.id,
-      marketName: market.name,
-      sourceUrl,
-      success: false,
-      errorMessage,
-    });
-
+    await recordMarketFetchFailure(market, sourceUrl, errorMessage);
     return { success: false, message: errorMessage };
   }
 
@@ -1046,13 +1071,27 @@ export async function fetchAndUpdateMarketResult(
   const shouldSaveLiveLoadingPlaceholder =
     !marketIsClosed && scraped.source === "live" && scraped.state === "loading";
 
+  if (scraped.failureReason) {
+    await recordMarketFetchFailure(market, sourceUrl, scraped.failureReason);
+    return {
+      success: false,
+      message: scraped.failureReason,
+      data: {
+        openResult: existingResult?.openResult ?? "XX",
+        jodiResult: existingResult?.jodiResult ?? "XX",
+        closeResult: existingResult?.closeResult ?? "XX",
+      },
+    };
+  }
+
   // Keep a previously scraped partial result until the final result becomes available.
   // Only a matched live row explicitly showing loading may create placeholders.
   if (!hasAnyScrapedResult && !shouldSaveLiveLoadingPlaceholder) {
-    logM1(`⚠️ No result available for ${market.name}; preserving existing result and skipping write`);
+    const errorMessage = `No result available for ${market.name}; preserving existing result and skipping write`;
+    await recordMarketFetchFailure(market, sourceUrl, errorMessage);
     return {
       success: false,
-      message: `Skipped empty result write for ${market.name}`,
+      message: errorMessage,
       data: {
         openResult: existingResult?.openResult ?? "XX",
         jodiResult: existingResult?.jodiResult ?? "XX",
@@ -1077,9 +1116,8 @@ export async function fetchAndUpdateMarketResult(
     const existingOpen = existingResult?.openResult?.trim();
     const hasComparableLiveOpen = Boolean(existingOpen && /^\d{1,3}$/.test(existingOpen));
     if (!hasComparableLiveOpen || cleanedOpen !== existingOpen) {
-      logM1(
-        `⚠️ Final result open panna ${cleanedOpen} does not match today's saved live open panna ${existingOpen ?? "unavailable"}; preserving database result for ${market.name}`
-      );
+      const errorMessage = `Final result open panna ${cleanedOpen} does not match today's saved live open panna ${existingOpen ?? "unavailable"}; preserving database result`;
+      await recordMarketFetchFailure(market, sourceUrl, errorMessage);
       return {
         success: false,
         message: `Skipped mismatched final result for ${market.name}`,
@@ -1094,41 +1132,56 @@ export async function fetchAndUpdateMarketResult(
 
   logM1(`✅ SCRAPED RESULT: ${cleanedOpen}-${cleanedJodi}-${cleanedClose}`);
 
-  if (existingResult) {
-    await db.update(resultsTable).set({
+  const pendingMessage = "DPBoss live result is still loading; saved a placeholder and will retry on the next scheduler run";
+  try {
+    if (existingResult) {
+      await db.update(resultsTable).set({
+        openResult: cleanedOpen,
+        closeResult: cleanedClose,
+        jodiResult: cleanedJodi,
+      }).where(eq(resultsTable.id, existingResult.id));
+    } else {
+      await db.insert(resultsTable).values({
+        marketId: market.id,
+        resultDate: resultDateStr,
+        openResult: cleanedOpen,
+        closeResult: cleanedClose,
+        jodiResult: cleanedJodi,
+      });
+    }
+
+    await db.update(marketsTable).set({
+      lastFetchedAt: new Date(),
+      fetchError: shouldSaveLiveLoadingPlaceholder ? pendingMessage : null,
       openResult: cleanedOpen,
       closeResult: cleanedClose,
       jodiResult: cleanedJodi,
-    }).where(eq(resultsTable.id, existingResult.id));
-  } else {
-    await db.insert(resultsTable).values({
+    }).where(eq(marketsTable.id, marketId));
+
+    await db.insert(scraperLogsTable).values({
       marketId: market.id,
-      resultDate: resultDateStr,
+      marketName: market.name,
+      sourceUrl,
+      success: !shouldSaveLiveLoadingPlaceholder,
       openResult: cleanedOpen,
       closeResult: cleanedClose,
       jodiResult: cleanedJodi,
+      errorMessage: shouldSaveLiveLoadingPlaceholder ? pendingMessage : null,
     });
+  } catch (error) {
+    const errorMessage = `Failed to save fetched result: ${error instanceof Error ? error.message : String(error)}`;
+    await recordMarketFetchFailure(market, sourceUrl, errorMessage);
+    return { success: false, message: errorMessage };
   }
 
-  // Update market with latest results (silent - avoids console noise)
-  await db.update(marketsTable).set({
-    lastFetchedAt: new Date(),
-    fetchError: null,
-    openResult: cleanedOpen,
-    closeResult: cleanedClose,
-    jodiResult: cleanedJodi,
-  }).where(eq(marketsTable.id, marketId));
-
-  // Log success
-  await db.insert(scraperLogsTable).values({
-    marketId: market.id,
-    marketName: market.name,
-    sourceUrl,
-    success: true,
-    openResult: cleanedOpen,
-    closeResult: cleanedClose,
-    jodiResult: cleanedJodi,
-  });
+  if (shouldSaveLiveLoadingPlaceholder) {
+    logM1(`${market.name}: ${pendingMessage}`);
+    return {
+      success: false,
+      message: `${market.name}: ${pendingMessage}`,
+      data: { openResult: cleanedOpen, jodiResult: cleanedJodi, closeResult: cleanedClose },
+    };
+  }
 
   logM1(`✨ SUCCESS - ${market.name}`);
   return {
