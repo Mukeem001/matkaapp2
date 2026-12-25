@@ -2,7 +2,7 @@ import { eq, and } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { format } from "date-fns";
 import { db, bidsTable, usersTable, gameRatesTable, resultsTable, marketsTable, bids2Table, markets2Table, results2Table } from "@workspace/db";
-import { getTodayDateIST, isMarketClosed } from "./date-utils";
+import { getTodayDateIST, isMarketClosedForResult } from "./date-utils";
 
 function moneyToCents(value: number | string): number {
   const amount = Number(value);
@@ -379,8 +379,8 @@ export async function processMarketBidsPreClose(marketId: number): Promise<{
       return { success: false, message: "Market not found" };
     }
 
-    // Check if market closing time has passed
-    if (!isMarketClosed(market.closeTime)) {
+    // Wait until the actual close time, including markets closing after midnight.
+    if (!isMarketClosedForResult(market.openTime, market.closeTime)) {
       return {
         success: false,
         message: `❌ Market hasn't closed yet. Close time: ${market.closeTime} IST. Please try after market closes.`,
@@ -389,37 +389,19 @@ export async function processMarketBidsPreClose(marketId: number): Promise<{
 
     // Get TODAY's result for this market (in IST)
     const today = getTodayDateIST();
-    let result = await db.select().from(resultsTable).where(
+    const result = await db.select().from(resultsTable).where(
       and(
         eq(resultsTable.marketId, marketId),
-        eq(resultsTable.resultDate, today)
+        eq(resultsTable.resultDate, today),
+        eq(resultsTable.isFinal, true),
       )
     )
       .then(rows => rows[0]);
 
-    // If not found, try yesterday (for UTC/IST timezone shift)
-    if (!result) {
-      const yesterdayDate = new Date(new Date().getTime() - 24 * 60 * 60 * 1000);
-      const istOffset = 5.5 * 60 * 60 * 1000;
-      const yesterdayIST = new Date(yesterdayDate.getTime() + istOffset);
-      const yesterdayYear = yesterdayIST.getUTCFullYear();
-      const yesterdayMonth = String(yesterdayIST.getUTCMonth() + 1).padStart(2, '0');
-      const yesterdayDay = String(yesterdayIST.getUTCDate()).padStart(2, '0');
-      const yesterdayResultDate = `${yesterdayYear}-${yesterdayMonth}-${yesterdayDay}`;
-
-      result = await db.select().from(resultsTable).where(
-        and(
-          eq(resultsTable.marketId, marketId),
-          eq(resultsTable.resultDate, yesterdayResultDate)
-        )
-      )
-        .then(rows => rows[0]);
-    }
-
     if (!result || !result.openResult || !result.closeResult) {
       return {
         success: false,
-        message: `Result not found for ${market.name}. Result needs openResult and closeResult.`,
+        message: `Final result not found for ${market.name}. Waiting for today's result to be finalized.`,
       };
     }
 

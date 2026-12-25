@@ -1,10 +1,15 @@
 import * as cron from "node-cron";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { db, marketsTable, markets2Table, resultsTable, results2Table, bidsTable } from "@workspace/db";
 import { fetchAndUpdateMarketResult } from "./scraper.js";
 import { fetchAndUpdateMarkets2Result, updateMarket2ActivityStatus } from "./scraper2.js";
 import { processMarketBidsPreClose, processMarketBids } from "./bid-processor.js";
-import { getTodayDateIST, parseTimeString } from "./date-utils.js";
+import { getTodayDateIST, isMarketClosedForResult, parseTimeString } from "./date-utils.js";
+import {
+  hasCompleteMarketResult,
+  shouldFetchFinalMarketResult,
+  shouldFetchLiveMarketResult,
+} from "./market-result-sync.js";
 import {
   syncConfirmedGatewayDeposits,
   validateGatewayTokenEncryptionKey,
@@ -21,7 +26,6 @@ let keepAlivePingInProgress = false;
 let gatewayPaymentSyncInProgress = false;
 let gatewayPaymentSyncEnabled = false;
 let gatewayPaymentSyncWakeRequested = false;
-let lastMarketStatus: Map<number, boolean> = new Map(); // Track market status changes to detect closures
 const SCHEDULER_INTERVAL_MINUTES = 5;
 const KEEP_ALIVE_INTERVAL_MINUTES = 10;
 const GATEWAY_ACTIVE_SYNC_INTERVAL_MS = 10_000;
@@ -142,32 +146,6 @@ function isMarketWithinResultWindow(market: { openTime: string; closeTime: strin
 
   // Support markets whose close time is after midnight.
   return current >= open || current < close;
-}
-
-function hasMarketClosedForResult(market: { openTime: string; closeTime: string }): boolean {
-  const current = getCurrentTimeInMinutes();
-  const { hours: openHour, minutes: openMinute } = parseTimeString(market.openTime);
-  const { hours: closeHour, minutes: closeMinute } = parseTimeString(market.closeTime);
-  const open = timeToMinutes(openHour, openMinute);
-  const close = timeToMinutes(closeHour, closeMinute);
-
-  if (open <= close) {
-    return current >= close;
-  }
-
-  return current >= close && current < open;
-}
-
-function hasPlaceholderResultRow(result: { openResult?: string | null; closeResult?: string | null; jodiResult?: string | null }): boolean {
-  const values = [result.openResult, result.closeResult, result.jodiResult];
-  return values.some(value => {
-    if (value === null || value === undefined) return true;
-    const trimmed = String(value).trim();
-    if (!trimmed) return true;
-    if (/^[xX]+$/.test(trimmed)) return true;
-    if (/^[0-9]$/.test(trimmed)) return true;
-    return false;
-  });
 }
 
 // Daily reset at midnight IST - set all markets to isActive = true
@@ -293,21 +271,20 @@ async function processTodaysPendingBidsForClosedMarkets() {
         continue;
       }
 
-      // Check if market is closed (isActive = false)
-      if (market.isActive) {
+      if (!isMarketClosedForResult(market.openTime, market.closeTime)) {
         continue;
       }
 
-      // Check if market has result
+      // Only settle pending bids against today's finalized result.
       const results = await db.select().from(resultsTable)
-        .where(eq(resultsTable.marketId, marketId));
-
-      if (results.length === 0) {
-        continue;
-      }
-
-      // Get the latest result
-      const result = results[results.length - 1];
+        .where(and(
+          eq(resultsTable.marketId, marketId),
+          eq(resultsTable.resultDate, todayDate),
+          eq(resultsTable.isFinal, true),
+        ))
+        .orderBy(desc(resultsTable.createdAt));
+      const result = results[0];
+      if (!result) continue;
 
       // Process bids for this closed market with result
       console.log(`[Bid Processor] ⏱️ Market closed - Processing ${bids.length} pending bids for: ${market.name}`);
@@ -385,38 +362,44 @@ export function startScheduler() {
       const markets = await db.select().from(marketsTable)
         .where(eq(marketsTable.autoUpdate, true));
 
-      const justClosedMarkets: typeof markets = [];
-      for (const market of markets) {
-        const wasActive = lastMarketStatus.get(market.id);
-        const isNowActive = market.isActive;
-
-        if (wasActive === true && isNowActive === false) {
-          console.log(`[Scheduler] 🔴 Market just closed: ${market.name} - fetching results immediately`);
-          justClosedMarkets.push(market);
-        }
-
-        lastMarketStatus.set(market.id, isNowActive);
-      }
-
-      const autoUpdateMarkets = markets.filter(m => isMarketWithinResultWindow(m));
+      const marketsInResultWindow = markets.filter(m => isMarketWithinResultWindow(m));
       const markets2 = await db.select().from(markets2Table)
         .where(eq(markets2Table.autoUpdate, true));
       const autoUpdateMarkets2 = markets2;
 
-      if (autoUpdateMarkets.length === 0 && autoUpdateMarkets2.length === 0) {
-        console.log("[Scheduler] No markets with auto-update enabled");
-        isRunning = false;
-        return;
+      const todayDate = getTodayDateIST();
+      const todayResults = await db.select({
+        marketId: resultsTable.marketId,
+        openResult: resultsTable.openResult,
+        closeResult: resultsTable.closeResult,
+        jodiResult: resultsTable.jodiResult,
+        isFinal: resultsTable.isFinal,
+      })
+        .from(resultsTable)
+        .where(eq(resultsTable.resultDate, todayDate));
+      const todayResultsByMarketId = new Map<number, typeof todayResults[number]>();
+      for (const result of todayResults) {
+        const existing = todayResultsByMarketId.get(result.marketId);
+        if (
+          !existing ||
+          result.isFinal ||
+          (!existing.isFinal && hasCompleteMarketResult(result))
+        ) {
+          todayResultsByMarketId.set(result.marketId, result);
+        }
       }
 
-      if (autoUpdateMarkets.length > 0) {
-        console.log(`\n[Scheduler] 📊 MARKETS1 - Fetching ${autoUpdateMarkets.length} market(s)...`);
+      const marketsNeedingLiveUpdate = marketsInResultWindow.filter(market =>
+        shouldFetchLiveMarketResult(todayResultsByMarketId.get(market.id))
+      );
+      if (marketsNeedingLiveUpdate.length > 0) {
+        console.log(`\n[Scheduler] 📊 MARKETS1 - Fetching ${marketsNeedingLiveUpdate.length} incomplete result(s)...`);
         const results = await Promise.allSettled(
-          autoUpdateMarkets.map(market => fetchAndUpdateMarketResult(market.id))
+          marketsNeedingLiveUpdate.map(market => fetchAndUpdateMarketResult(market.id))
         );
 
         results.forEach((result, i) => {
-          const market = autoUpdateMarkets[i];
+          const market = marketsNeedingLiveUpdate[i];
           if (result.status === "fulfilled") {
             console.log(`[Scheduler] 📊 ${result.value.message}`);
           } else {
@@ -425,70 +408,40 @@ export function startScheduler() {
         });
       }
 
-      const closedMarkets = await db.select().from(marketsTable)
-        .where(eq(marketsTable.isActive, false))
-        .where(eq(marketsTable.autoUpdate, true));
-
-      console.log(`[Scheduler] 🔍 Total CLOSED markets in DB: ${closedMarkets.length}`);
-
-      if (closedMarkets.length > 0) {
-        const todayDate = getTodayDateIST();
-        console.log(`[Scheduler] 📅 Today's date: ${todayDate}`);
-
-        const todayResults = await db.select({
-          marketId: resultsTable.marketId,
-          resultDate: resultsTable.resultDate,
-          openResult: resultsTable.openResult,
-          closeResult: resultsTable.closeResult,
-          jodiResult: resultsTable.jodiResult,
-        })
-          .from(resultsTable)
-          .where(eq(resultsTable.resultDate, todayDate));
-
-        const validTodayResultMarketIds = new Set(
-          todayResults
-            .filter(r => !hasPlaceholderResultRow(r))
-            .map(r => r.marketId)
+      const closedMarketsNeedingFinalResult = markets.filter(market =>
+        isMarketClosedForResult(market.openTime, market.closeTime) &&
+        shouldFetchFinalMarketResult(todayResultsByMarketId.get(market.id))
+      );
+      if (closedMarketsNeedingFinalResult.length > 0) {
+        console.log(`\n[Scheduler] 🔒 CLOSED MARKETS1 - Fetching ${closedMarketsNeedingFinalResult.length} unfinalized result(s)...`);
+        const closedResults = await Promise.allSettled(
+          closedMarketsNeedingFinalResult.map(market => fetchAndUpdateMarketResult(market.id))
         );
-        const marketsNeedingResults = closedMarkets.filter(m => hasMarketClosedForResult(m) && !validTodayResultMarketIds.has(m.id));
 
-        marketsNeedingResults.forEach(market => {
-          console.log(`[Scheduler] ├─ ${market.name} (ID: ${market.id}): Has result = false`);
+        closedResults.forEach((result, i) => {
+          const market = closedMarketsNeedingFinalResult[i];
+          if (result.status === "fulfilled") {
+            console.log(`[Scheduler] 🔒 ${result.value.message}`);
+          } else {
+            console.error(`[Scheduler] 🔐 ${market.name}: Failed - ${result.reason}`);
+          }
         });
+      }
 
-        if (marketsNeedingResults.length > 0) {
-          console.log(`\n[Scheduler] 🔒 CLOSED MARKETS1 - Fetching ${marketsNeedingResults.length} market(s) missing results...\n`);
-          const closedResults = await Promise.allSettled(
-            marketsNeedingResults.map(market => fetchAndUpdateMarketResult(market.id))
-          );
+      if (markets.some(market => !market.isActive) && marketsInResultWindow.length > 0) {
+        console.log(`[Scheduler] Processing bids for ${marketsInResultWindow.length} market(s)...`);
+        const bidResults = await Promise.allSettled(
+          marketsInResultWindow.map(market => processMarketBidsPreClose(market.id))
+        );
 
-          closedResults.forEach((result, i) => {
-            const market = marketsNeedingResults[i];
-            if (result.status === "fulfilled") {
-              console.log(`[Scheduler] 🔒 ${result.value.message}`);
-            } else {
-              console.error(`[Scheduler] 🔐 ${market.name}: Failed - ${result.reason}`);
-            }
-          });
-        } else {
-          console.log(`[Scheduler] ✅ All closed markets have today's results`);
-        }
-
-        if (autoUpdateMarkets.length > 0) {
-          console.log(`[Scheduler] Processing bids for ${autoUpdateMarkets.length} market(s)...`);
-          const bidResults = await Promise.allSettled(
-            autoUpdateMarkets.map(market => processMarketBidsPreClose(market.id))
-          );
-
-          bidResults.forEach((result, i) => {
-            const market = autoUpdateMarkets[i];
-            if (result.status === "fulfilled") {
-              console.log(`[Scheduler] ${market.name} bids: ${result.value.message}`);
-            } else {
-              console.error(`[Scheduler] ${market.name} bids: Failed - ${result.reason}`);
-            }
-          });
-        }
+        bidResults.forEach((result, i) => {
+          const market = marketsInResultWindow[i];
+          if (result.status === "fulfilled") {
+            console.log(`[Scheduler] ${market.name} bids: ${result.value.message}`);
+          } else {
+            console.error(`[Scheduler] ${market.name} bids: Failed - ${result.reason}`);
+          }
+        });
       }
 
       if (autoUpdateMarkets2.length > 0) {

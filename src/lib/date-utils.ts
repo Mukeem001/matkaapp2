@@ -123,6 +123,21 @@ export function parseTimeString(time: string): { hours: number; minutes: number 
   return { hours, minutes };
 }
 
+export function isMarketClosedForResult(
+  openTime: string,
+  closeTime: string,
+  now: Date = getNowIST(),
+): boolean {
+  const current = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const { hours: openHour, minutes: openMinute } = parseTimeString(openTime);
+  const { hours: closeHour, minutes: closeMinute } = parseTimeString(closeTime);
+  const open = openHour * 60 + openMinute;
+  const close = closeHour * 60 + closeMinute;
+
+  if (open <= close) return current >= close;
+  return current >= close && current < open;
+}
+
 export function formatTimeForStorage(time: string): string {
   const { hours, minutes } = parseTimeString(time);
   const period = hours >= 12 ? "PM" : "AM";

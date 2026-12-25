@@ -1,4 +1,4 @@
-import { pgTable, serial, text, timestamp, integer } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { marketsTable } from "./markets";
@@ -12,6 +12,7 @@ export const resultsTable = pgTable("results", {
   jodiResult: text("jodi_result"),
   pannaResult: text("panna_result"),
   declaredAt: timestamp("declared_at"),
+  isFinal: boolean("is_final").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

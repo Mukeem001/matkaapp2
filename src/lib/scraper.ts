@@ -5,7 +5,12 @@ import axios from "axios";
 import * as http from "http";
 import * as https from "https";
 import { db, marketsTable, scraperLogsTable, resultsTable } from "@workspace/db";
-import { getTodayDateIST, isMarketClosed, parseTimeString } from "./date-utils";
+import { getTodayDateIST, isMarketClosedForResult } from "./date-utils";
+import {
+  getFinalResultMismatchMessage,
+  hasCompleteMarketResult,
+  shouldMarkMarketResultFinal,
+} from "./market-result-sync.js";
 
 let puppeteer: any = null;
 
@@ -495,7 +500,7 @@ export async function scrapeDpBossTax(
         const parsed = parseDpBossResult(value);
         if (parsed) {
           logM1(`DPBOSS final result for ${marketName}: ${value}`);
-          return { ...parsed, source: "final" };
+          return { ...parsed, source: "final" as const };
         }
       }
 
@@ -1039,7 +1044,7 @@ export async function fetchAndUpdateMarketResult(
   }
 
 
-  const marketIsClosed = isMarketClosed(market.closeTime);
+  const marketIsClosed = isMarketClosedForResult(market.openTime, market.closeTime);
   let scraped: DpBossScrapedResult = {};
   let sourceUrl = process.env.DPBOSS_RESULTS_URL?.trim() || "not-configured";
 
@@ -1084,8 +1089,7 @@ export async function fetchAndUpdateMarketResult(
     };
   }
 
-  // Keep a previously scraped partial result until the final result becomes available.
-  // Only a matched live row explicitly showing loading may create placeholders.
+  // Keep a previously scraped result until the source has data for this market.
   if (!hasAnyScrapedResult && !shouldSaveLiveLoadingPlaceholder) {
     const errorMessage = `No result available for ${market.name}; preserving existing result and skipping write`;
     await recordMarketFetchFailure(market, sourceUrl, errorMessage);
@@ -1100,46 +1104,64 @@ export async function fetchAndUpdateMarketResult(
     };
   }
 
-  // Never reuse an older database value when DPBoss has not published it yet.
-  // The placeholder is stored as XX-XX-XX for the current fetch only for still-open markets.
-  const cleanedOpen = shouldSaveLiveLoadingPlaceholder
+  const parsedOpen = shouldSaveLiveLoadingPlaceholder
     ? "XX"
     : normalizeResultField(scraped.openResult, { fallback: "XX", maxLength: 3 });
-  const cleanedJodi = shouldSaveLiveLoadingPlaceholder
-    ? "X"
+  const parsedJodi = shouldSaveLiveLoadingPlaceholder
+    ? "XX"
     : normalizeResultField(scraped.jodiResult, { fallback: "XX", maxLength: 2 });
-  const cleanedClose = shouldSaveLiveLoadingPlaceholder
+  const parsedClose = shouldSaveLiveLoadingPlaceholder
     ? "XX"
     : normalizeResultField(scraped.closeResult, { fallback: "XX", maxLength: 3 });
 
-  if (marketIsClosed && scraped.source === "final") {
-    const existingOpen = existingResult?.openResult?.trim();
-    const hasComparableLiveOpen = Boolean(existingOpen && /^\d{1,3}$/.test(existingOpen));
-    if (!hasComparableLiveOpen || cleanedOpen !== existingOpen) {
-      const errorMessage = `Final result open panna ${cleanedOpen} does not match today's saved live open panna ${existingOpen ?? "unavailable"}; preserving database result`;
-      await recordMarketFetchFailure(market, sourceUrl, errorMessage);
-      return {
-        success: false,
-        message: `Skipped mismatched final result for ${market.name}`,
-        data: {
-          openResult: existingResult?.openResult ?? "XX",
-          jodiResult: existingResult?.jodiResult ?? "XX",
-          closeResult: existingResult?.closeResult ?? "XX",
-        },
-      };
-    }
+  const cleanedOpen = scraped.openResult ? parsedOpen : existingResult?.openResult ?? parsedOpen;
+  const cleanedJodi = scraped.jodiResult ? parsedJodi : existingResult?.jodiResult ?? parsedJodi;
+  const cleanedClose = scraped.closeResult ? parsedClose : existingResult?.closeResult ?? parsedClose;
+  const hasCompleteFetchedResult = hasCompleteMarketResult({
+    openResult: parsedOpen,
+    jodiResult: parsedJodi,
+    closeResult: parsedClose,
+  });
+
+  if (marketIsClosed && scraped.source === "final" && !hasCompleteFetchedResult) {
+    const errorMessage = `DPBoss final result for ${market.name} is incomplete; preserving the saved result and retrying`;
+    await recordMarketFetchFailure(market, sourceUrl, errorMessage);
+    return { success: false, message: errorMessage };
   }
+
+  const finalMismatchMessage = marketIsClosed && scraped.source === "final"
+    ? getFinalResultMismatchMessage(existingResult, {
+      openResult: cleanedOpen,
+      jodiResult: cleanedJodi,
+      closeResult: cleanedClose,
+    })
+    : undefined;
+  if (finalMismatchMessage) {
+    console.warn(`[M1] ${market.name}: ${finalMismatchMessage}`);
+  }
+
+  const isFinal = shouldMarkMarketResultFinal(marketIsClosed, {
+    openResult: parsedOpen,
+    jodiResult: parsedJodi,
+    closeResult: parsedClose,
+  });
+  const incompleteMessage = shouldSaveLiveLoadingPlaceholder
+    ? "DPBoss live result is still loading; retrying on the next scheduler run"
+    : "DPBoss result is incomplete; retrying on the next scheduler run";
 
   logM1(`✅ SCRAPED RESULT: ${cleanedOpen}-${cleanedJodi}-${cleanedClose}`);
 
-  const pendingMessage = "DPBoss live result is still loading; saved a placeholder and will retry on the next scheduler run";
   try {
     if (existingResult) {
       await db.update(resultsTable).set({
         openResult: cleanedOpen,
         closeResult: cleanedClose,
         jodiResult: cleanedJodi,
-      }).where(eq(resultsTable.id, existingResult.id));
+        isFinal,
+      }).where(and(
+        eq(resultsTable.marketId, market.id),
+        eq(resultsTable.resultDate, resultDateStr),
+      ));
     } else {
       await db.insert(resultsTable).values({
         marketId: market.id,
@@ -1147,12 +1169,13 @@ export async function fetchAndUpdateMarketResult(
         openResult: cleanedOpen,
         closeResult: cleanedClose,
         jodiResult: cleanedJodi,
+        isFinal,
       });
     }
 
     await db.update(marketsTable).set({
       lastFetchedAt: new Date(),
-      fetchError: shouldSaveLiveLoadingPlaceholder ? pendingMessage : null,
+      fetchError: !hasCompleteFetchedResult ? incompleteMessage : null,
       openResult: cleanedOpen,
       closeResult: cleanedClose,
       jodiResult: cleanedJodi,
@@ -1162,11 +1185,11 @@ export async function fetchAndUpdateMarketResult(
       marketId: market.id,
       marketName: market.name,
       sourceUrl,
-      success: !shouldSaveLiveLoadingPlaceholder,
+      success: hasCompleteFetchedResult,
       openResult: cleanedOpen,
       closeResult: cleanedClose,
       jodiResult: cleanedJodi,
-      errorMessage: shouldSaveLiveLoadingPlaceholder ? pendingMessage : null,
+      errorMessage: finalMismatchMessage ?? (!hasCompleteFetchedResult ? incompleteMessage : null),
     });
   } catch (error) {
     const errorMessage = `Failed to save fetched result: ${error instanceof Error ? error.message : String(error)}`;
@@ -1174,11 +1197,19 @@ export async function fetchAndUpdateMarketResult(
     return { success: false, message: errorMessage };
   }
 
-  if (shouldSaveLiveLoadingPlaceholder) {
-    logM1(`${market.name}: ${pendingMessage}`);
+  if (!hasCompleteFetchedResult) {
+    logM1(`${market.name}: ${incompleteMessage}`);
     return {
       success: false,
-      message: `${market.name}: ${pendingMessage}`,
+      message: `${market.name}: ${incompleteMessage}`,
+      data: { openResult: cleanedOpen, jodiResult: cleanedJodi, closeResult: cleanedClose },
+    };
+  }
+
+  if (finalMismatchMessage) {
+    return {
+      success: true,
+      message: `${market.name}: ${finalMismatchMessage}`,
       data: { openResult: cleanedOpen, jodiResult: cleanedJodi, closeResult: cleanedClose },
     };
   }

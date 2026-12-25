@@ -4,6 +4,7 @@ import { db, resultsTable, marketsTable } from "@workspace/db";
 import { GetResultsQueryParams, DeclareResultBody } from "@workspace/api-zod";
 import { authMiddleware } from "../middlewares/auth.js";
 import { processMarketBids } from "../lib/bid-processor.js";
+import { hasCompleteMarketResult } from "../lib/market-result-sync.js";
 
 const router: IRouter = Router();
 
@@ -66,6 +67,7 @@ router.post("/results", authMiddleware, async (req, res): Promise<void> => {
     return;
   }
 
+  const isFinal = hasCompleteMarketResult(body.data);
   const [result] = await db.insert(resultsTable).values({
     marketId: body.data.marketId,
     resultDate: body.data.resultDate,
@@ -74,6 +76,7 @@ router.post("/results", authMiddleware, async (req, res): Promise<void> => {
     jodiResult: body.data.jodiResult,
     pannaResult: body.data.pannaResult,
     declaredAt: new Date(),
+    isFinal,
   }).returning();
 
   // Update market results
@@ -81,6 +84,7 @@ router.post("/results", authMiddleware, async (req, res): Promise<void> => {
     openResult: body.data.openResult,
     closeResult: body.data.closeResult,
     jodiResult: body.data.jodiResult,
+    ...(isFinal ? { fetchError: null } : {}),
   }).where(eq(marketsTable.id, body.data.marketId));
 
   // Process bids for this market result
@@ -93,20 +97,31 @@ router.post("/results", authMiddleware, async (req, res): Promise<void> => {
 
   console.log(`Declaring result for market ${body.data.marketId}:`, marketResult);
 
-  try {
-    await processMarketBids(body.data.marketId, marketResult);
-    console.log(`Successfully processed bids for market ${body.data.marketId}`);
-  } catch (error) {
-    console.error("Error processing market bids:", error);
-    // Don't fail the result declaration if bid processing fails
+  if (isFinal) {
+    try {
+      await processMarketBids(body.data.marketId, marketResult);
+      console.log(`Successfully processed bids for market ${body.data.marketId}`);
+    } catch (error) {
+      console.error("Error processing market bids:", error);
+      // Don't fail the result declaration if bid processing fails
+    }
+  } else {
+    console.warn(`Result for market ${body.data.marketId} is incomplete; bid settlement is waiting for all fields.`);
   }
 
   const [market] = await db.select().from(marketsTable).where(eq(marketsTable.id, result.marketId));
 
   res.status(201).json({
-    ...result,
+    id: result.id,
+    marketId: result.marketId,
+    resultDate: result.resultDate,
+    openResult: result.openResult,
+    closeResult: result.closeResult,
+    jodiResult: result.jodiResult,
+    pannaResult: result.pannaResult,
     marketName: market?.name ?? "Unknown",
     declaredAt: result.declaredAt?.toISOString() ?? null,
+    createdAt: result.createdAt.toISOString(),
   });
 });
 
