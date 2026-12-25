@@ -193,7 +193,9 @@ function AutoConfigDialog({ market, open, setOpen }: { market: Market; open: boo
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-2 sm:p-4 rounded-xl border border-border/50 bg-muted/30 gap-3 sm:gap-4">
             <div className="min-w-0 flex-1">
               <Label className="font-medium text-xs sm:text-sm">Enable Auto Update</Label>
-              <p className="text-xs text-muted-foreground mt-0.5">Automatically fetch results every minute</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Retry incomplete results every 5 minutes until a final result is available
+              </p>
             </div>
             <Switch checked={form.watch("autoUpdate")} onCheckedChange={(c) => form.setValue("autoUpdate", c)} className="flex-shrink-0" />
           </div>
@@ -308,118 +310,19 @@ export default function Markets() {
     fetchResultsForDate();
   }, [selectedDate, markets]);
 
-  // Effect 2: Fetch current results (latest from website)
+  // Display results saved by the backend scheduler or an explicit fetch action.
   useEffect(() => {
-    const fetchCurrentResults = async () => {
-      if (!markets || !Array.isArray(markets)) {
-        console.log("[Markets] No markets available yet");
-        return;
-      }
-
-      const token = localStorage.getItem("token");
-      if (!token) {
-        console.log("[Markets] No token found");
-        return;
-      }
-
-      console.log(`[Markets] Fetching current results for ${markets.length} market(s)`);
-
-      const results: Record<number, { open?: string; jodi?: string; close?: string }> = {};
-
-      for (const market of markets) {
-        try {
-          const response = await fetch(
-            `${API_BASE_URL}/api/markets/${market.id}/fetch-now`,
-            {
-              method: "POST",
-              headers: {
-                "Authorization": `Bearer ${token}`,
-                "Content-Type": "application/json",
-              },
-            }
-          );
-
-          console.log(`[Markets] ${market.name} - Response status: ${response.status}`);
-
-          if (response.ok) {
-            const data = await response.json();
-            console.log(`[Markets] ${market.name} - Response data:`, data);
-            
-            if (data.success && data.data) {
-              results[market.id] = {
-                open: data.data.openResult || "***",
-                jodi: data.data.jodiResult || "**",
-                close: data.data.closeResult ?? undefined,
-              };
-              console.log(`[Markets] ${market.name} - Stored result:`, results[market.id]);
-            }
-          } else {
-            const errorData = await response.json().catch(() => ({}));
-            console.error(`[Markets] ${market.name} - Error response:`, errorData);
-          }
-        } catch (error) {
-          console.error(`[Markets] Error fetching current results for market ${market.id}:`, error);
-        }
-      }
-
-      console.log("[Markets] Setting current results:", results);
-      setCurrentResults(results);
-    };
-
-    fetchCurrentResults();
-  }, [markets]);
-
-  // Effect 3: Fetch live results directly from website
-  useEffect(() => {
-    const fetchLiveResults = async () => {
-      if (!markets || !Array.isArray(markets)) return;
-
-      const token = localStorage.getItem("token");
-      if (!token) return;
-
-      console.log(`[Markets] Fetching live results for ${markets.length} market(s)`);
-
-      const results: Record<number, { open?: string; jodi?: string; close?: string }> = {};
-
-      for (const market of markets) {
-        try {
-          const response = await fetch(
-            `${API_BASE_URL}/api/markets/${market.id}/live-results`,
-            {
-              headers: {
-                "Authorization": `Bearer ${token}`,
-              },
-            }
-          );
-
-          console.log(`[Markets Live] ${market.name} - Response status: ${response.status}`);
-
-          if (response.ok) {
-            const data = await response.json();
-            console.log(`[Markets Live] ${market.name} - Response data:`, data);
-            
-            if (data.success && data.data) {
-              results[market.id] = {
-                open: data.data.openResult || "***",
-                jodi: data.data.jodiResult || "**",
-                close: data.data.closeResult ?? undefined,
-              };
-              console.log(`[Markets Live] ${market.name} - Stored live result:`, results[market.id]);
-            }
-          } else {
-            const errorData = await response.json().catch(() => ({}));
-            console.error(`[Markets Live] ${market.name} - Error response:`, errorData);
-          }
-        } catch (error) {
-          console.error(`[Markets Live] Error fetching live results for market ${market.id}:`, error);
-        }
-      }
-
-      console.log("[Markets Live] Setting live results:", results);
-      setLiveResults(results);
-    };
-
-    fetchLiveResults();
+    if (!markets || !Array.isArray(markets)) return;
+    const results: Record<number, { open?: string; jodi?: string; close?: string }> = {};
+    for (const market of markets) {
+      results[market.id] = {
+        open: market.openResult ?? undefined,
+        jodi: market.jodiResult ?? undefined,
+        close: market.closeResult ?? undefined,
+      };
+    }
+    setCurrentResults(results);
+    setLiveResults(results);
   }, [markets]);
 
   // Effect 4: Auto-refresh market data every 1 minute (CRITICAL for isActive status)
@@ -432,96 +335,6 @@ export default function Markets() {
 
     return () => clearInterval(autoRefreshInterval);
   }, [refetch]);
-
-  // Effect 5: Auto-refresh current results every 1 minute
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token || !markets || !Array.isArray(markets) || markets.length === 0) {
-      return undefined;
-    }
-
-    const autoRefreshCurrentResults = setInterval(async () => {
-      console.log("[Markets] Auto-refreshing current results and market status...");
-      
-      const results: Record<number, { open?: string; jodi?: string; close?: string }> = {};
-
-      for (const market of markets) {
-        try {
-          const response = await fetch(
-            `${API_BASE_URL}/api/markets/${market.id}/fetch-now`,
-            {
-              method: "POST",
-              headers: {
-                "Authorization": `Bearer ${token}`,
-                "Content-Type": "application/json",
-              },
-            }
-          );
-
-          if (response.ok) {
-            const data = await response.json();
-            if (data.success && data.data) {
-              results[market.id] = {
-                open: data.data.openResult || "***",
-                jodi: data.data.jodiResult || "**",
-                close: data.data.closeResult ?? undefined,
-              };
-            }
-          }
-        } catch (error) {
-          console.error(`[Markets Auto-Refresh] Error:`, error);
-        }
-      }
-
-      setCurrentResults(results);
-    }, 60000); // Changed from 120000 (2 min) to 60000 (1 min)
-
-    return () => clearInterval(autoRefreshCurrentResults);
-  }, [markets]);
-
-  // Effect 6: Auto-refresh live results every 1 minute
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token || !markets || !Array.isArray(markets) || markets.length === 0) {
-      return undefined;
-    }
-
-    const autoRefreshLiveResults = setInterval(async () => {
-      console.log("[Markets] Auto-refreshing live results...");
-      
-      const results: Record<number, { open?: string; jodi?: string; close?: string }> = {};
-
-      for (const market of markets) {
-        try {
-          const response = await fetch(
-            `${API_BASE_URL}/api/markets/${market.id}/live-results`,
-            {
-              headers: {
-                "Authorization": `Bearer ${token}`,
-              },
-            }
-          );
-
-          if (response.ok) {
-            const data = await response.json();
-            if (data.success && data.data) {
-              results[market.id] = {
-                open: data.data.openResult || "***",
-                jodi: data.data.jodiResult || "**",
-                close: data.data.closeResult ?? undefined,
-              };
-            }
-          }
-        } catch (error) {
-          console.error(`[Markets Auto-Refresh Live] Error:`, error);
-        }
-      }
-
-      setLiveResults(results);
-    }, 60000); // Changed from 120000 (2 min) to 60000 (1 min)
-
-    return () => clearInterval(autoRefreshLiveResults);
-  }, [markets]);
 
   // ============================================================================
   // SECTION 2: CONDITIONAL RENDERING - NOW SAFE BECAUSE ALL HOOKS ARE ABOVE
@@ -563,11 +376,6 @@ export default function Markets() {
   };
 
 const handleFetchNow = async (market: Market) => {
-  if (!market.sourceUrl) {
-    toast({ title: "No source URL", variant: "destructive" });
-    return;
-  }
-
   setFetchingId(market.id);
 
   try {
@@ -594,16 +402,26 @@ const handleFetchNow = async (market: Market) => {
           close: result.data?.closeResult ?? undefined,
         },
       }));
+      setLiveResults((prev) => ({
+        ...prev,
+        [market.id]: {
+          open: result.data?.openResult ?? "***",
+          jodi: result.data?.jodiResult ?? "**",
+          close: result.data?.closeResult ?? undefined,
+        },
+      }));
+      queryClient.invalidateQueries({ queryKey: getGetMarketsQueryKey() });
 
       toast({
         title: "✓ Fetch successful",
         description: result.message,
       });
     } else {
+      const isPendingFinalResult = result.message?.startsWith("DPBoss final result pending:");
       toast({
-        title: "Fetch Failed",
+        title: isPendingFinalResult ? "Final result pending" : "Fetch Failed",
         description: result.message,
-        variant: "destructive",
+        variant: isPendingFinalResult ? "default" : "destructive",
       });
     }
   } catch (err) {

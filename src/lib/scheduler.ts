@@ -9,6 +9,7 @@ import {
   hasCompleteMarketResult,
   shouldFetchFinalMarketResult,
   shouldFetchLiveMarketResult,
+  shouldRetryMarketResult,
 } from "./market-result-sync.js";
 import {
   syncConfirmedGatewayDeposits,
@@ -359,8 +360,11 @@ export function startScheduler() {
       await updateMarket2ActivityStatus();
       await processTodaysPendingBidsForClosedMarkets();
 
-      const markets = await db.select().from(marketsTable)
-        .where(eq(marketsTable.autoUpdate, true));
+      const allMarkets = await db.select().from(marketsTable);
+      const markets = allMarkets.filter(market => market.autoUpdate);
+      const marketsForResultUpdates = allMarkets.filter(market =>
+        shouldRetryMarketResult(market.autoUpdate, market.fetchError)
+      );
 
       const marketsInResultWindow = markets.filter(m => isMarketWithinResultWindow(m));
       const markets2 = await db.select().from(markets2Table)
@@ -408,7 +412,7 @@ export function startScheduler() {
         });
       }
 
-      const closedMarketsNeedingFinalResult = markets.filter(market =>
+      const closedMarketsNeedingFinalResult = marketsForResultUpdates.filter(market =>
         isMarketClosedForResult(market.openTime, market.closeTime) &&
         shouldFetchFinalMarketResult(todayResultsByMarketId.get(market.id))
       );

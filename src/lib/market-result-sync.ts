@@ -38,6 +38,52 @@ export function shouldFetchFinalMarketResult(
   return !result?.isFinal;
 }
 
+export function isPendingFinalResultError(
+  fetchError: string | null | undefined,
+): boolean {
+  return Boolean(
+    fetchError?.startsWith("DPBoss final result pending:") ||
+      /^DPBoss final result for .+ is incomplete; preserving the saved result and retrying$/.test(
+        fetchError ?? "",
+      ),
+  );
+}
+
+export function shouldRetryMarketResult(
+  autoUpdate: boolean,
+  fetchError: string | null | undefined,
+): boolean {
+  return autoUpdate || isPendingFinalResultError(fetchError);
+}
+
+export function chooseDpBossResult(
+  finalResult: MarketResultState | undefined,
+  liveResult: MarketResultState | undefined,
+):
+  | {
+      result: MarketResultState;
+      source: "final" | "live";
+      finalResultPending: boolean;
+    }
+  | undefined {
+  if (hasCompleteMarketResult(finalResult)) {
+    return { result: finalResult, source: "final", finalResultPending: false };
+  }
+  if (hasCompleteMarketResult(liveResult)) {
+    return {
+      result: liveResult,
+      source: "live",
+      finalResultPending: Boolean(finalResult),
+    };
+  }
+  if (finalResult) {
+    return { result: finalResult, source: "final", finalResultPending: false };
+  }
+  if (liveResult) {
+    return { result: liveResult, source: "live", finalResultPending: false };
+  }
+}
+
 export function getFinalResultMismatchMessage(
   existing: MarketResultState | undefined,
   finalResult: MarketResultState,

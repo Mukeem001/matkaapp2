@@ -7,6 +7,7 @@ import * as https from "https";
 import { db, marketsTable, scraperLogsTable, resultsTable } from "@workspace/db";
 import { getTodayDateIST, isMarketClosedForResult } from "./date-utils";
 import {
+  chooseDpBossResult,
   getFinalResultMismatchMessage,
   hasCompleteMarketResult,
   shouldMarkMarketResultFinal,
@@ -25,6 +26,7 @@ const DEFAULT_USER_AGENT =
 
 // ========== LOG HELPERS FOR MARKETS1 AND MARKETS2 ==========
 const logM1 = (msg: string) => console.log(`[M1] ${msg}`);
+const warnM1 = (msg: string) => console.warn(`[M1] WARN: ${msg}`);
 const errorM1 = (msg: string) => console.error(`[M1] ERROR: ${msg}`);
 const logM2 = (msg: string) => console.log(`[M2] ${msg}`);
 const warnM2 = (msg: string) => console.warn(`[M2] WARN: ${msg}`);
@@ -134,6 +136,7 @@ export interface ScrapedResult {
 interface DpBossScrapedResult extends ScrapedResult {
   source?: "final" | "live";
   state?: "loading";
+  finalResultPending?: boolean;
   failureReason?: string;
 }
 
@@ -457,9 +460,11 @@ function parseDpBossResult(value: string): ScrapedResult | undefined {
   }
 
   return {
-    openResult: match[1],
-    jodiResult: match[2],
-    ...(match[3] ? { closeResult: match[3] } : {}),
+    openResult: normalizeResultField(match[1], { fallback: "XX", maxLength: 3 }),
+    jodiResult: normalizeResultField(match[2], { fallback: "XX", maxLength: 2 }),
+    ...(match[3]
+      ? { closeResult: normalizeResultField(match[3], { fallback: "XX", maxLength: 3 }) }
+      : {}),
   };
 }
 function normalizeMarketNameForMatch(name: string): string {
@@ -489,6 +494,7 @@ export async function scrapeDpBossTax(
     const response = await fetchUrl(sourceUrl, opts);
     const $ = cheerio.load(response.data);
     const target = normalizeDpBossMarketName(marketName);
+    let finalResult: ScrapedResult | undefined;
 
     const parseFinalResultSection = () => {
       const tktValBlocks = $(".tkt-val > div").toArray();
@@ -508,13 +514,21 @@ export async function scrapeDpBossTax(
     };
 
     if (opts?.allowFinalResult) {
-      const finalResult = parseFinalResultSection();
-      if (finalResult) return finalResult;
-      logM1(`No final result block found in dpboss.tkt-val for ${marketName}`);
+      const parsedFinalResult = parseFinalResultSection();
+      if (parsedFinalResult) {
+        if (hasCompleteMarketResult(parsedFinalResult)) return parsedFinalResult;
+        finalResult = parsedFinalResult;
+        warnM1(`DPBoss final result for ${marketName} is incomplete; checking live result as a provisional fallback`);
+      } else {
+        logM1(`No final result block found in dpboss.tkt-val for ${marketName}`);
+      }
     }
 
     // Only read the current live-result widget. The page also contains
     // historical charts and guessing sections with older full results.
+    let liveResult: ScrapedResult | undefined;
+    let liveState: "loading" | undefined;
+    let liveFailureReason: string | undefined;
     for (const row of $(".liv-rslt .h8").toArray()) {
       const name = $(row).text().trim();
       if (normalizeDpBossMarketName(name) !== target) {
@@ -525,17 +539,34 @@ export async function scrapeDpBossTax(
       const parsed = parseDpBossResult(value);
       if (parsed) {
         logM1(`DPBOSS live result for ${marketName}: ${value}`);
-        return { ...parsed, source: "live" };
+        liveResult = parsed;
+        break;
       }
 
       logM1(`DPBOSS live result for ${marketName} is not ready: ${value || "loading"}`);
       if (!value || /^(?:loading(?:\.{0,3})?|[-*]+)$/i.test(value)) {
-        return { source: "live", state: "loading" };
+        liveState = "loading";
+      } else {
+        liveFailureReason = `DPBoss returned an unrecognized live result for "${marketName}": "${value}"`;
       }
+      break;
+    }
+
+    const selectedResult = chooseDpBossResult(finalResult, liveResult);
+    if (selectedResult) {
       return {
-        source: "live",
-        failureReason: `DPBoss returned an unrecognized live result for "${marketName}": "${value}"`,
+        ...selectedResult.result,
+        source: selectedResult.source,
+        finalResultPending: selectedResult.finalResultPending,
       };
+    }
+
+    if (liveState) {
+      return { source: "live", state: liveState };
+    }
+
+    if (liveFailureReason) {
+      return { failureReason: liveFailureReason };
     }
 
     logM1(`No current DPBOSS live row found for ${marketName}`);
@@ -1006,8 +1037,13 @@ async function recordMarketFetchFailure(
   market: typeof marketsTable.$inferSelect,
   sourceUrl: string,
   errorMessage: string,
+  isPendingFinalResult = false,
 ): Promise<void> {
-  errorM1(`${market.name}: ${errorMessage}`);
+  if (isPendingFinalResult) {
+    warnM1(`${market.name}: ${errorMessage}`);
+  } else {
+    errorM1(`${market.name}: ${errorMessage}`);
+  }
 
   try {
     await db.update(marketsTable)
@@ -1124,9 +1160,16 @@ export async function fetchAndUpdateMarketResult(
   });
 
   if (marketIsClosed && scraped.source === "final" && !hasCompleteFetchedResult) {
-    const errorMessage = `DPBoss final result for ${market.name} is incomplete; preserving the saved result and retrying`;
-    await recordMarketFetchFailure(market, sourceUrl, errorMessage);
+    const errorMessage = `DPBoss final result pending: ${market.name} is incomplete; preserving the saved result and retrying`;
+    await recordMarketFetchFailure(market, sourceUrl, errorMessage, true);
     return { success: false, message: errorMessage };
+  }
+
+  const pendingFinalMessage = scraped.finalResultPending
+    ? `DPBoss final result pending: ${market.name} is incomplete; preserving the saved result and retrying`
+    : null;
+  if (pendingFinalMessage) {
+    await recordMarketFetchFailure(market, sourceUrl, pendingFinalMessage, true);
   }
 
   const finalMismatchMessage = marketIsClosed && scraped.source === "final"
@@ -1175,7 +1218,7 @@ export async function fetchAndUpdateMarketResult(
 
     await db.update(marketsTable).set({
       lastFetchedAt: new Date(),
-      fetchError: !hasCompleteFetchedResult ? incompleteMessage : null,
+      fetchError: pendingFinalMessage ?? (!hasCompleteFetchedResult ? incompleteMessage : null),
       openResult: cleanedOpen,
       closeResult: cleanedClose,
       jodiResult: cleanedJodi,
