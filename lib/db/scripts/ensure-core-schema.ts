@@ -30,4 +30,19 @@ await pool.query(`
   );
 `);
 
+const [phoneColumn, firebaseColumn] = await Promise.all([
+  pool.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'phone'`,
+  ),
+  pool.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'firebase_uid'`,
+  ),
+]);
+if (phoneColumn.rowCount !== 1 || firebaseColumn.rowCount !== 1) {
+  throw new Error("Core users schema verification failed");
+}
+console.log("[Schema ensure] users.phone and users.firebase_uid are ready");
+
 await pool.end();
