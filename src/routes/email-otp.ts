@@ -20,6 +20,31 @@ const maxSendsPerWindow = 5;
 const maxAttempts = 5;
 const genericMessage = "If this email can be verified, a code has been sent";
 type EmailSignupTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+let ensureTablePromise: Promise<void> | undefined;
+
+async function ensureEmailSignupTable(): Promise<void> {
+  if (!ensureTablePromise) {
+    ensureTablePromise = db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "email_signup_otps" (
+        "email" text PRIMARY KEY NOT NULL,
+        "otp_hash" text NOT NULL,
+        "expires_at" timestamp NOT NULL,
+        "attempts" integer DEFAULT 0 NOT NULL,
+        "last_sent_at" timestamp NOT NULL,
+        "send_window_started_at" timestamp NOT NULL,
+        "sends_in_window" integer DEFAULT 1 NOT NULL,
+        "verified_at" timestamp,
+        "verification_token_hash" text
+      )
+    `).then(() => undefined);
+  }
+  try {
+    await ensureTablePromise;
+  } catch (error) {
+    ensureTablePromise = undefined;
+    throw error;
+  }
+}
 
 async function sendVerificationEmail(email: string, otp: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
@@ -96,6 +121,14 @@ router.post("/auth/email-otp/send", async (req, res): Promise<void> => {
 
   if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
     res.status(503).json({ error: "Email verification is not configured" });
+    return;
+  }
+
+  try {
+    await ensureEmailSignupTable();
+  } catch (error) {
+    console.error("[Email verification] Failed to ensure email_signup_otps table", error);
+    res.status(503).json({ error: "Email verification database is temporarily unavailable" });
     return;
   }
 
@@ -179,6 +212,14 @@ router.post("/auth/email-otp/verify", async (req, res): Promise<void> => {
   const parsed = VerifyEmailSignupOtpBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Valid email and six-digit OTP are required" });
+    return;
+  }
+
+  try {
+    await ensureEmailSignupTable();
+  } catch (error) {
+    console.error("[Email verification] Failed to ensure email_signup_otps table", error);
+    res.status(503).json({ error: "Email verification database is temporarily unavailable" });
     return;
   }
 
