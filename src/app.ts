@@ -4,6 +4,7 @@ import router from "./routes/index.js";
 import { db, apkFilesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import path from "path";
+import { requestMetricsMiddleware } from "./lib/request-metrics.js";
 import { getAllowedCorsOrigins, isCorsOriginAllowed } from "./lib/cors-config.js";
 
 const app: Express = express();
@@ -72,6 +73,7 @@ app.use(
 
 // ✅ API routes
 // Force redeploy for Render
+app.use(requestMetricsMiddleware);
 app.use("/api", router);
 
 // ✅ App update API - Dynamic version from DB
