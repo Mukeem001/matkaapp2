@@ -103,6 +103,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/google-login:
+    post:
+      operationId: googleLogin
+      tags: [auth]
+      summary: Sign in or create a user using a verified Firebase Google ID token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleLoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid Google/Firebase identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Google login is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/signup:
     post:
       operationId: userSignup
@@ -1233,6 +1270,22 @@ components:
       required:
         - success
         - message
+
+    GoogleLoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+        googleIdToken:
+          type: string
+        idToken:
+          type: string
+      oneOf:
+        - required: [googleIdToken]
+        - required: [idToken]
 
     LoginRequest:
       type: object

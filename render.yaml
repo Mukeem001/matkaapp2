@@ -20,6 +20,8 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: GOOGLE_FIREBASE_PROJECT_ID
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: FRONTEND_URL_WWW

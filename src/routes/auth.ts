@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
+import { createHash, createHmac, createVerify, randomBytes, randomInt } from "node:crypto";
 import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import {
   db,
@@ -17,6 +17,217 @@ import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type Auth
 import { consumeEmailSignupOtp, consumeEmailSignupVerification } from "./email-otp.js";
 
 const router: IRouter = Router();
+
+const GoogleLoginBody = z.object({
+  email: z.string().trim().email().optional(),
+  phone: z.string().trim().min(4).max(32).optional(),
+  googleIdToken: z.string().min(1).max(8192).optional(),
+  idToken: z.string().min(1).max(8192).optional(),
+}).refine((body) => Boolean(body.googleIdToken) !== Boolean(body.idToken), {
+  message: "Provide exactly one Google/Firebase ID token",
+});
+
+let googleCerts: { value: Record<string, string>; expiresAt: number } | undefined;
+
+async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>> {
+  const projectId = process.env.GOOGLE_FIREBASE_PROJECT_ID;
+  if (!projectId) {
+    throw new ReferralRuleError(503, "Google login is not configured");
+  }
+
+  const [headerPart, payloadPart, signaturePart, ...extra] = token.split(".");
+  if (!headerPart || !payloadPart || !signaturePart || extra.length) {
+    throw new Error("Malformed Firebase ID token");
+  }
+  const header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8"));
+  const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8"));
+  if (!header.kid || typeof payload !== "object") {
+    throw new Error("Malformed Firebase ID token");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    payload.iss !== `https://securetoken.google.com/${projectId}`
+    || payload.aud !== projectId
+    || typeof payload.sub !== "string"
+    || payload.sub.length === 0
+    || typeof payload.exp !== "number"
+    || payload.exp <= now
+  ) {
+    throw new Error("Invalid Firebase ID token claims");
+  }
+
+  if (!googleCerts || googleCerts.expiresAt <= Date.now()) {
+    const response = await fetch(`https://www.googleapis.com/robot/v1/metadata/x509/securetoken.google.com/${projectId}`);
+    if (!response.ok) {
+      throw new Error("Unable to load Firebase signing certificates");
+    }
+    googleCerts = {
+      value: await response.json() as Record<string, string>,
+      expiresAt: Date.now() + 55 * 60 * 1000,
+    };
+  }
+
+  const certificate = googleCerts.value[header.kid];
+  if (!certificate) {
+    googleCerts = undefined;
+    throw new Error("Unknown Firebase signing key");
+  }
+
+  const verifier = createVerify("RSA-SHA256");
+  verifier.update(`${headerPart}.${payloadPart}`);
+  verifier.end();
+  if (!verifier.verify(certificate, Buffer.from(signaturePart, "base64url"))) {
+    throw new Error("Invalid Firebase ID token signature");
+  }
+  return payload;
+}
+
+router.post("/auth/google-login", async (req, res): Promise<void> => {
+  const parsed = GoogleLoginBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid Google/Firebase ID token is required" });
+    return;
+  }
+
+  const idToken = parsed.data.googleIdToken ?? parsed.data.idToken!;
+  let payload: Record<string, any>;
+  try {
+    payload = await verifyFirebaseIdToken(idToken);
+  } catch (error) {
+    if (error instanceof ReferralRuleError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    console.error("[Google login] Firebase ID token verification failed", error);
+    res.status(401).json({ error: "Invalid or expired Google/Firebase ID token" });
+    return;
+  }
+
+  const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+  if (
+    !email
+    || !z.string().email().safeParse(email).success
+    || payload.email_verified !== true
+    || payload.firebase?.sign_in_provider !== "google.com"
+    || (parsed.data.email && parsed.data.email.trim().toLowerCase() !== email)
+  ) {
+    res.status(401).json({ error: "A verified Google account is required" });
+    return;
+  }
+
+  const uid = typeof payload.sub === "string" ? payload.sub : "";
+  if (!uid) {
+    res.status(401).json({ error: "Invalid Google account identity" });
+    return;
+  }
+
+  const name = typeof payload.name === "string" && payload.name.trim()
+    ? payload.name.trim().slice(0, 100)
+    : email.split("@")[0];
+  const requestedPhone = parsed.data.phone;
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`firebase:${uid}`}))`);
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${email}))`);
+
+      const [uidUser] = await tx.select().from(usersTable)
+        .where(eq(usersTable.firebaseUid, uid))
+        .limit(1);
+      if (uidUser) {
+        return uidUser.isBlocked
+          ? { error: "User is blocked", status: 403 as const }
+          : { user: uidUser };
+      }
+
+      const [emailUser] = await tx.select().from(usersTable)
+        .where(sql`lower(${usersTable.email}) = ${email}`)
+        .limit(1);
+
+      if (emailUser) {
+        if (emailUser.isBlocked) {
+          return { error: "User is blocked", status: 403 as const };
+        }
+        if (emailUser.firebaseUid && emailUser.firebaseUid !== uid) {
+          return { error: "Email is linked to a different Google account", status: 409 as const };
+        }
+
+        if (requestedPhone) {
+          if (emailUser.phone && emailUser.phone !== requestedPhone) {
+            return { error: "Phone number does not match the account", status: 409 as const };
+          }
+          const [phoneOwner] = await tx.select({ id: usersTable.id })
+            .from(usersTable)
+            .where(eq(usersTable.phone, requestedPhone))
+            .limit(1);
+          if (phoneOwner && phoneOwner.id !== emailUser.id) {
+            return { error: "Phone number is already in use", status: 409 as const };
+          }
+        }
+
+        const [linkedUser] = await tx.update(usersTable)
+          .set({
+            firebaseUid: uid,
+            ...(requestedPhone && !emailUser.phone ? { phone: requestedPhone } : {}),
+          })
+          .where(eq(usersTable.id, emailUser.id))
+          .returning();
+        return linkedUser ? { user: linkedUser } : { error: "Unable to link Google account", status: 409 as const };
+      }
+
+      if (requestedPhone) {
+        const [phoneOwner] = await tx.select({ id: usersTable.id })
+          .from(usersTable)
+          .where(eq(usersTable.phone, requestedPhone))
+          .limit(1);
+        if (phoneOwner) {
+          return { error: "Phone number is already in use", status: 409 as const };
+        }
+      }
+
+      const referralCode = `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`;
+      const passwordHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
+      const [createdUser] = await tx.insert(usersTable)
+        .values({
+          name,
+          email,
+          phone: requestedPhone ?? null,
+          password: passwordHash,
+          firebaseUid: uid,
+          referralCode,
+        })
+        .returning();
+      return createdUser ? { user: createdUser } : { error: "Failed to create Google user", status: 500 as const };
+    });
+
+    if ("error" in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    const user = result.user;
+    res.json({
+      token: signUserToken(user.id),
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        walletBalance: parseFloat(user.walletBalance as string),
+        bonusBalance: parseFloat(user.bonusBalance as string),
+        isBlocked: user.isBlocked,
+        referralCode: user.referralCode,
+        referredBy: user.referredBy,
+        totalReferrals: user.totalReferrals,
+        createdAt: user.createdAt.toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error("[Google login] Database/login failed", error);
+    res.status(500).json({ error: "Google login failed" });
+  }
+});
 
 const PasswordResetEmailBody = z.object({
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
