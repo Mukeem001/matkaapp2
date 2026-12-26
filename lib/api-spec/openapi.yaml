@@ -1343,6 +1343,7 @@ components:
           type: string
         phone:
           type: string
+          description: Required for legacy phone signup; optional for email OTP signup.
         password:
           type: string
         email:
@@ -1350,6 +1351,9 @@ components:
           format: email
         emailVerificationToken:
           type: string
+        otp:
+          type: string
+          pattern: "^\\d{6}$"
         referralCode:
           type: string
       required:

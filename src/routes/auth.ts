@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import {
   db,
@@ -14,7 +14,7 @@ import {
 } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
-import { consumeEmailSignupVerification } from "./email-otp.js";
+import { consumeEmailSignupOtp, consumeEmailSignupVerification } from "./email-otp.js";
 
 const router: IRouter = Router();
 
@@ -518,13 +518,22 @@ router.post("/auth/user/login", async (req, res): Promise<void> => {
 
 const SignupBody = z.object({
   name: z.string().min(1),
-  phone: z.string().min(4),
+  phone: z.string().trim().min(4).optional(),
   password: z.string().min(6),
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()).optional(),
+  otp: z.string().regex(/^\d{6}$/).optional(),
   emailVerificationToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   referralCode: z.string().trim().max(64).optional(),
-}).refine((body) => Boolean(body.email) === Boolean(body.emailVerificationToken), {
-  message: "Email and email verification token must be provided together",
+}).superRefine((body, ctx) => {
+  if (!body.email && !body.phone) {
+    ctx.addIssue({ code: "custom", message: "Phone is required when email is not provided" });
+  }
+  if (body.email && !body.otp && !body.emailVerificationToken) {
+    ctx.addIssue({ code: "custom", message: "Email OTP or verification token is required" });
+  }
+  if (!body.email && (body.otp || body.emailVerificationToken)) {
+    ctx.addIssue({ code: "custom", message: "OTP fields require email" });
+  }
 });
 
 class InvalidReferralCodeError extends Error {}
@@ -542,7 +551,8 @@ async function registerUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { name, phone, password, email, emailVerificationToken } = parsed.data;
+  const { name, password, email, otp, emailVerificationToken } = parsed.data;
+  const phone = parsed.data.phone ?? (`9${createHash("sha256").update(email ?? "").digest("hex").replace(/\D/g, "").padEnd(9, "0").slice(0, 9)}`);
   const referralCode = parsed.data.referralCode?.trim().toUpperCase() || undefined;
   let referralFingerprints: ReferralFingerprints | undefined;
   if (referralCode) {
@@ -588,7 +598,10 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         if (existingEmail) {
           throw new EmailSignupError(409, "Email already in use");
         }
-        if (!emailVerificationToken || !await consumeEmailSignupVerification(tx, email, emailVerificationToken)) {
+        const verified = otp
+          ? await consumeEmailSignupOtp(tx, email, otp)
+          : Boolean(emailVerificationToken) && await consumeEmailSignupVerification(tx, email, emailVerificationToken);
+        if (!verified) {
           throw new EmailSignupError(400, "A valid email verification is required");
         }
       }

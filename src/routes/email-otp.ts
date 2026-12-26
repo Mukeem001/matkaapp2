@@ -80,6 +80,33 @@ async function sendVerificationEmail(email: string, otp: string): Promise<boolea
   }
 }
 
+
+export async function consumeEmailSignupOtp(
+  tx: EmailSignupTransaction,
+  email: string,
+  otp: string,
+): Promise<boolean> {
+  const [challenge] = await tx.select()
+    .from(emailSignupOtpsTable)
+    .where(eq(emailSignupOtpsTable.email, email))
+    .for("update");
+
+  if (!challenge || challenge.expiresAt.getTime() <= Date.now() || challenge.attempts >= maxAttempts) {
+    return false;
+  }
+
+  if (!await bcrypt.compare(otp, challenge.otpHash)) {
+    await tx.update(emailSignupOtpsTable)
+      .set({ attempts: sql`${emailSignupOtpsTable.attempts} + 1` })
+      .where(eq(emailSignupOtpsTable.email, email));
+    return false;
+  }
+
+  await tx.delete(emailSignupOtpsTable)
+    .where(eq(emailSignupOtpsTable.email, email));
+  return true;
+}
+
 export async function consumeEmailSignupVerification(
   tx: EmailSignupTransaction,
   email: string,
