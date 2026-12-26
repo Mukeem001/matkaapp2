@@ -149,6 +149,62 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /auth/email-otp/send:
+    post:
+      operationId: sendEmailSignupOtp
+      tags: [auth]
+      summary: Send an email verification OTP for signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailSignupOtpRequest"
+      responses:
+        "200":
+          description: Generic response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "400":
+          description: Invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Email delivery unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/email-otp/verify:
+    post:
+      operationId: verifyEmailSignupOtp
+      tags: [auth]
+      summary: Verify signup email OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyEmailSignupOtpRequest"
+      responses:
+        "200":
+          description: Email verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailSignupVerificationResponse"
+        "400":
+          description: Invalid or expired OTP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /auth/forgot-password/send-otp:
     post:
       operationId: sendPasswordResetOtp
@@ -1223,6 +1279,34 @@ components:
       required:
         - email
 
+    EmailSignupOtpRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required: [email]
+
+    VerifyEmailSignupOtpRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        otp:
+          type: string
+          pattern: "^\\d{6}$"
+      required: [email, otp]
+
+    EmailSignupVerificationResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        verificationToken:
+          type: string
+      required: [success, verificationToken]
+
     PasswordResetRequest:
       type: object
       properties:
@@ -1260,6 +1344,11 @@ components:
         phone:
           type: string
         password:
+          type: string
+        email:
+          type: string
+          format: email
+        emailVerificationToken:
           type: string
         referralCode:
           type: string

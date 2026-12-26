@@ -20,6 +20,18 @@ export const usersTable = pgTable("users", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [unique("users_referral_code_unique").on(table.referralCode)]);
 
+export const emailSignupOtpsTable = pgTable("email_signup_otps", {
+  email: text("email").primaryKey(),
+  otpHash: text("otp_hash").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  lastSentAt: timestamp("last_sent_at").notNull(),
+  sendWindowStartedAt: timestamp("send_window_started_at").notNull(),
+  sendsInWindow: integer("sends_in_window").notNull().default(1),
+  verifiedAt: timestamp("verified_at"),
+  verificationTokenHash: text("verification_token_hash"),
+});
+
 export const insertUserSchema = createInsertSchema(usersTable).omit({ id: true, createdAt: true });
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof usersTable.$inferSelect;

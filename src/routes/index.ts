@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health.js";
 import authRouter from "./auth.js";
+import emailOtpRouter from "./email-otp.js";
 import setupRouter from "./setup.js";
 import dashboardRouter from "./dashboard.js";
 import usersRouter from "./users.js";
@@ -25,6 +26,7 @@ const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
+router.use(emailOtpRouter);
 router.use(setupRouter);
 router.use(dashboardRouter);
 router.use(usersRouter);

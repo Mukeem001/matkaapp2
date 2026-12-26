@@ -1,5 +1,5 @@
 export { adminsTable } from "./admins";
-export { usersTable, referralApplicationsTable, walletTransactionsTable } from "./users";
+export { usersTable, referralApplicationsTable, walletTransactionsTable, emailSignupOtpsTable } from "./users";
 export { marketsTable } from "./markets";
 export { markets2Table } from "./markets2";
 export { resultsTable } from "./results";

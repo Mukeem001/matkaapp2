@@ -14,6 +14,7 @@ import {
 } from "@workspace/db";
 import { AdminLoginBody } from "@workspace/api-zod";
 import { authMiddleware, signToken, signUserToken, userAuthMiddleware, type AuthRequest } from "../middlewares/auth.js";
+import { consumeEmailSignupVerification } from "./email-otp.js";
 
 const router: IRouter = Router();
 
@@ -519,10 +520,20 @@ const SignupBody = z.object({
   name: z.string().min(1),
   phone: z.string().min(4),
   password: z.string().min(6),
+  email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()).optional(),
+  emailVerificationToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   referralCode: z.string().trim().max(64).optional(),
+}).refine((body) => Boolean(body.email) === Boolean(body.emailVerificationToken), {
+  message: "Email and email verification token must be provided together",
 });
 
 class InvalidReferralCodeError extends Error {}
+
+class EmailSignupError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
 
 async function registerUser(req: Request, res: Response): Promise<void> {
   const parsed = SignupBody.safeParse(req.body);
@@ -531,7 +542,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { name, phone, password } = parsed.data;
+  const { name, phone, password, email, emailVerificationToken } = parsed.data;
   const referralCode = parsed.data.referralCode?.trim().toUpperCase() || undefined;
   let referralFingerprints: ReferralFingerprints | undefined;
   if (referralCode) {
@@ -569,6 +580,19 @@ async function registerUser(req: Request, res: Response): Promise<void> {
         throw new ReferralRuleError(409, "Phone already in use");
       }
 
+      if (email) {
+        const [existingEmail] = await tx.select({ id: usersTable.id })
+          .from(usersTable)
+          .where(sql`lower(${usersTable.email}) = ${email}`)
+          .limit(1);
+        if (existingEmail) {
+          throw new EmailSignupError(409, "Email already in use");
+        }
+        if (!emailVerificationToken || !await consumeEmailSignupVerification(tx, email, emailVerificationToken)) {
+          throw new EmailSignupError(400, "A valid email verification is required");
+        }
+      }
+
       let referrer: typeof usersTable.$inferSelect | undefined;
       if (referralCode) {
         await lockReferralProcessing(tx);
@@ -589,7 +613,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       const [createdUser] = await tx.insert(usersTable)
         .values({
           name,
-          email: `user_${phone}@matka.local`,
+          email: email ?? `user_${phone}@matka.local`,
           phone,
           password: hashedPassword,
           referralCode: `KALYAN${randomBytes(8).toString("hex").toUpperCase()}`,
@@ -615,6 +639,10 @@ async function registerUser(req: Request, res: Response): Promise<void> {
       res.status(400).json({ error: error.message });
       return;
     }
+    if (error instanceof EmailSignupError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
     if (error instanceof ReferralRuleError) {
       res.status(error.statusCode).json({ error: error.message });
       return;
@@ -633,6 +661,7 @@ async function registerUser(req: Request, res: Response): Promise<void> {
     user: {
       id: user.id,
       name: user.name,
+      email: user.email,
       phone: user.phone,
       walletBalance: parseFloat(user.walletBalance as string),
       bonusBalance: parseFloat(user.bonusBalance as string),
