@@ -79,43 +79,53 @@ export default function RequestAnalytics() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <div className="space-y-6">
               {(["user", "admin", "other"] as const).map((category) => {
                 const routes = metrics.categoryRoutes.find((item) => item.category === category)?.routes ?? [];
-                const title = category === "user" ? "User API routes" : category === "admin" ? "Admin API routes" : "Other/Public API routes";
+                const title = category === "user" ? "User APIs" : category === "admin" ? "Admin APIs" : "Other/Public APIs";
                 return (
-                  <div key={category} className="rounded-xl border border-border/50 overflow-hidden min-w-0">
-                    <div className="px-4 py-3 border-b border-border/50 bg-muted/20">
-                      <p className="text-sm font-semibold">{title}</p>
-                      <p className="text-xs text-muted-foreground mt-1">{routes.reduce((sum, route) => sum + route.count, 0)} requests · {routes.reduce((sum, route) => sum + route.errors, 0)} errors</p>
-                    </div>
-                    <div className="overflow-auto max-h-[420px]">
-                      {routes.length ? routes.map((route) => (
-                        <Table key={route.route}>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead colSpan={4} className="font-mono text-xs whitespace-normal break-all">{route.route}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            <TableRow>
-                              <TableCell><span className="block text-[11px] text-muted-foreground">Requests</span>{route.count}</TableCell>
-                              <TableCell><span className="block text-[11px] text-muted-foreground">Errors</span>{route.errors}</TableCell>
-                              <TableCell><span className="block text-[11px] text-muted-foreground">Avg</span>{route.avgMs} ms</TableCell>
-                              <TableCell><span className="block text-[11px] text-muted-foreground">P95</span>{route.p95Ms} ms</TableCell>
-                            </TableRow>
-                            <TableRow>
-                              <TableCell colSpan={4} className="text-[11px] text-muted-foreground">
-                                Last: {route.lastAt ? format(new Date(route.lastAt), "dd MMM, HH:mm:ss") : "—"}
-                              </TableCell>
-                            </TableRow>
-                          </TableBody>
-                        </Table>
-                      )) : (
-                        <p className="px-4 py-6 text-xs text-muted-foreground text-center">No requests in this category yet.</p>
+                  <Card key={category} className="border-border/50 shadow-sm overflow-hidden">
+                    <CardHeader className="bg-muted/30 border-b border-border/50 pb-4">
+                      <CardTitle className="text-base font-display">{title}</CardTitle>
+                      <p className="text-xs text-muted-foreground">
+                        {routes.reduce((sum, route) => sum + route.count, 0)} requests · {routes.reduce((sum, route) => sum + route.errors, 0)} errors
+                      </p>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                      {routes.length ? (
+                        <div className="overflow-x-auto">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead className="pl-6">Route</TableHead>
+                                <TableHead>Requests</TableHead>
+                                <TableHead>Errors</TableHead>
+                                <TableHead>Avg</TableHead>
+                                <TableHead>P95</TableHead>
+                                <TableHead>Last</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {routes.map((route) => (
+                                <TableRow key={route.route}>
+                                  <TableCell className="pl-6 font-mono text-xs whitespace-normal break-all">{route.route}</TableCell>
+                                  <TableCell>{route.count}</TableCell>
+                                  <TableCell>{route.errors}</TableCell>
+                                  <TableCell>{route.avgMs} ms</TableCell>
+                                  <TableCell>{route.p95Ms} ms</TableCell>
+                                  <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                                    {route.lastAt ? format(new Date(route.lastAt), "dd MMM, HH:mm:ss") : "—"}
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      ) : (
+                        <p className="px-4 py-10 text-sm text-muted-foreground text-center">No requests in this category yet.</p>
                       )}
-                    </div>
-                  </div>
+                    </CardContent>
+                  </Card>
                 );
               })}
             </div>
