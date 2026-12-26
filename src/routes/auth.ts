@@ -1,8 +1,10 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { createHash, createHmac, createVerify, randomBytes, randomInt } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import {
   db,
   adminsTable,
@@ -27,100 +29,56 @@ const GoogleLoginBody = z.object({
   message: "Provide exactly one Google/Firebase ID token",
 });
 
-let googleCerts: { value: Record<string, string | object>; expiresAt: number } | undefined;
+const FirebaseServiceAccount = z.object({
+  project_id: z.string().min(1),
+  client_email: z.string().email(),
+  private_key: z.string().min(1),
+});
 
-async function loadGoogleSigningKeys(projectId: string): Promise<Record<string, string | object>> {
-  const endpoints = [
-    `https://www.googleapis.com/robot/v1/metadata/x509/securetoken.google.com/${encodeURIComponent(projectId)}`,
-    "https://www.googleapis.com/identitytoolkit/v3/relyingparty/publicKeys",
-  ];
-  const failures: string[] = [];
+function getFirebaseAdminApp() {
+  const existingApp = getApps().find((app) => app.name === "google-user-auth");
+  if (existingApp) return existingApp;
 
-  for (const endpoint of endpoints) {
-    try {
-      const response = await fetch(endpoint, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) {
-        failures.push(`${endpoint} -> HTTP ${response.status}`);
-        continue;
-      }
-      const keys = await response.json() as Record<string, string | object>;
-      if (Object.keys(keys).length > 0) {
-        return keys;
-      }
-      failures.push(`${endpoint} -> empty response`);
-    } catch (error) {
-      failures.push(`${endpoint} -> ${error instanceof Error ? error.message : "network error"}`);
-    }
-  }
-
-  throw new Error(`Unable to load Firebase signing certificates (${failures.join("; ")})`);
-}
-
-async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>> {
-  let projectId = process.env.GOOGLE_FIREBASE_PROJECT_ID?.trim()
-    || process.env.FIREBASE_PROJECT_ID?.trim();
-  if (!projectId && process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    try {
-      const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-      projectId = typeof serviceAccount.project_id === "string"
-        ? serviceAccount.project_id.trim()
-        : undefined;
-    } catch {
-      projectId = undefined;
-    }
-  }
-  if (!projectId) {
+  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!rawServiceAccount) {
     throw new ReferralRuleError(503, "Google login is not configured");
   }
 
-  const [headerPart, payloadPart, signaturePart, ...extra] = token.split(".");
-  if (!headerPart || !payloadPart || !signaturePart || extra.length) {
-    throw new Error("Malformed Firebase ID token");
-  }
-  const header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8"));
-  const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8"));
-  if (!header.kid || typeof payload !== "object") {
-    throw new Error("Malformed Firebase ID token");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawServiceAccount);
+  } catch {
+    throw new ReferralRuleError(503, "Google login configuration is invalid");
   }
 
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    payload.iss !== `https://securetoken.google.com/${projectId}`
-    || payload.aud !== projectId
-    || typeof payload.sub !== "string"
-    || payload.sub.length === 0
-    || typeof payload.exp !== "number"
-    || payload.exp <= now
-  ) {
-    throw new Error("Invalid Firebase ID token claims");
+  const serviceAccount = FirebaseServiceAccount.safeParse(parsed);
+  if (!serviceAccount.success) {
+    throw new ReferralRuleError(503, "Google login configuration is invalid");
   }
 
-  if (!googleCerts || googleCerts.expiresAt <= Date.now()) {
-    googleCerts = {
-      value: await loadGoogleSigningKeys(projectId),
-      expiresAt: Date.now() + 55 * 60 * 1000,
-    };
+  return initializeApp({
+    credential: cert({
+      projectId: serviceAccount.data.project_id,
+      clientEmail: serviceAccount.data.client_email,
+      privateKey: serviceAccount.data.private_key,
+    }),
+  }, "google-user-auth");
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>> {
+  let firebaseAuth;
+  try {
+    firebaseAuth = getAuth(getFirebaseAdminApp());
+  } catch (error) {
+    if (error instanceof ReferralRuleError) throw error;
+    throw new ReferralRuleError(503, "Google login is not configured");
   }
 
-  const certificate = googleCerts.value[header.kid];
-  if (!certificate) {
-    googleCerts = undefined;
-    throw new Error("Unknown Firebase signing key");
+  try {
+    return await firebaseAuth.verifyIdToken(token, true) as unknown as Record<string, any>;
+  } catch {
+    throw new Error("Invalid or expired Firebase ID token");
   }
-
-  const verifier = createVerify("RSA-SHA256");
-  verifier.update(`${headerPart}.${payloadPart}`);
-  verifier.end();
-  const verified = typeof certificate === "string"
-    ? verifier.verify(certificate, Buffer.from(signaturePart, "base64url"))
-    : false;
-  if (!verified) {
-    throw new Error("Invalid Firebase ID token signature");
-  }
-  return payload;
 }
 
 router.post("/auth/google-login", async (req, res): Promise<void> => {
