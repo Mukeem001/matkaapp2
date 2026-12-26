@@ -69,7 +69,7 @@ export function recordScheduledTaskComplete(name: string, startedAtMs: number, s
 }
 
 function classifyRequest(req: Request): "user" | "admin" | "other" {
-  const path = req.path;
+  const path = (req.originalUrl || req.url || req.path).split("?")[0];
   const method = req.method.toUpperCase();
   if (
     path.startsWith("/api/user")
@@ -118,7 +118,7 @@ function percentile(values: number[], percentileValue: number): number {
 }
 
 function normalizeFallbackPath(req: Request): string {
-  return req.path
+  return (req.originalUrl || req.url || req.path).split("?")[0]
     .replace(/\/\d+(?=\/|$)/g, "/:id")
     .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,36}(?=\/|$)/gi, "/:id");
 }
