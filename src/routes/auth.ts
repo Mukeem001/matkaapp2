@@ -27,7 +27,37 @@ const GoogleLoginBody = z.object({
   message: "Provide exactly one Google/Firebase ID token",
 });
 
-let googleCerts: { value: Record<string, string>; expiresAt: number } | undefined;
+let googleCerts: { value: Record<string, string | object>; expiresAt: number } | undefined;
+
+async function loadGoogleSigningKeys(projectId: string): Promise<Record<string, string | object>> {
+  const endpoints = [
+    `https://www.googleapis.com/robot/v1/metadata/x509/securetoken.google.com/${encodeURIComponent(projectId)}`,
+    "https://www.googleapis.com/identitytoolkit/v3/relyingparty/publicKeys",
+  ];
+  const failures: string[] = [];
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        failures.push(`${endpoint} -> HTTP ${response.status}`);
+        continue;
+      }
+      const keys = await response.json() as Record<string, string | object>;
+      if (Object.keys(keys).length > 0) {
+        return keys;
+      }
+      failures.push(`${endpoint} -> empty response`);
+    } catch (error) {
+      failures.push(`${endpoint} -> ${error instanceof Error ? error.message : "network error"}`);
+    }
+  }
+
+  throw new Error(`Unable to load Firebase signing certificates (${failures.join("; ")})`);
+}
 
 async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>> {
   let projectId = process.env.GOOGLE_FIREBASE_PROJECT_ID?.trim()
@@ -69,12 +99,8 @@ async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>
   }
 
   if (!googleCerts || googleCerts.expiresAt <= Date.now()) {
-    const response = await fetch(`https://www.googleapis.com/robot/v1/metadata/x509/securetoken.google.com/${projectId}`);
-    if (!response.ok) {
-      throw new Error("Unable to load Firebase signing certificates");
-    }
     googleCerts = {
-      value: await response.json() as Record<string, string>,
+      value: await loadGoogleSigningKeys(projectId),
       expiresAt: Date.now() + 55 * 60 * 1000,
     };
   }
@@ -88,7 +114,10 @@ async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>
   const verifier = createVerify("RSA-SHA256");
   verifier.update(`${headerPart}.${payloadPart}`);
   verifier.end();
-  if (!verifier.verify(certificate, Buffer.from(signaturePart, "base64url"))) {
+  const verified = typeof certificate === "string"
+    ? verifier.verify(certificate, Buffer.from(signaturePart, "base64url"))
+    : false;
+  if (!verified) {
     throw new Error("Invalid Firebase ID token signature");
   }
   return payload;
