@@ -30,7 +30,18 @@ const GoogleLoginBody = z.object({
 let googleCerts: { value: Record<string, string>; expiresAt: number } | undefined;
 
 async function verifyFirebaseIdToken(token: string): Promise<Record<string, any>> {
-  const projectId = process.env.GOOGLE_FIREBASE_PROJECT_ID;
+  let projectId = process.env.GOOGLE_FIREBASE_PROJECT_ID?.trim()
+    || process.env.FIREBASE_PROJECT_ID?.trim();
+  if (!projectId && process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      projectId = typeof serviceAccount.project_id === "string"
+        ? serviceAccount.project_id.trim()
+        : undefined;
+    } catch {
+      projectId = undefined;
+    }
+  }
   if (!projectId) {
     throw new ReferralRuleError(503, "Google login is not configured");
   }
