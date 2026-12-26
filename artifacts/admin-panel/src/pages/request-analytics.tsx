@@ -11,6 +11,7 @@ type Metrics = {
   activeRequests: number;
   uptimeSeconds: number;
   categorySummary: Array<{ category: "user" | "admin" | "other"; total: number; lastMinute: number; lastHour: number; errors: number }>;
+  categoryRoutes: Array<{ category: "user" | "admin" | "other"; routes: Array<{ route: string; count: number; errors: number; lastAt: string | null }> }>;
   scheduledTasks: Array<{ name: string; schedule: string; runCount: number; successCount: number; failureCount: number; lastStartedAt: string | null; lastDurationMs: number | null; lastStatus: "success" | "failure" | "running" | null }>;
   recentRequests: Array<{ timestamp: string; method: string; route: string; statusCode: number; durationMs: number; category: "user" | "admin" | "other" }>;
 };
@@ -76,6 +77,30 @@ export default function RequestAnalytics() {
                   <p className="text-xs text-muted-foreground mt-2">{summary.lastMinute} / min · {summary.lastHour} / hr · {summary.errors} errors</p>
                 </div>
               ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              {(["user", "admin", "other"] as const).map((category) => {
+                const routes = metrics.categoryRoutes.find((item) => item.category === category)?.routes ?? [];
+                const title = category === "user" ? "User API routes" : category === "admin" ? "Admin API routes" : "Other/Public API routes";
+                return (
+                  <div key={category} className="rounded-xl border border-border/50 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-border/50 bg-muted/20">
+                      <p className="text-sm font-semibold">{title}</p>
+                    </div>
+                    <div className="max-h-64 overflow-auto">
+                      {routes.length ? routes.map((route) => (
+                        <div key={route.route} className="px-4 py-2 border-b border-border/30 last:border-b-0">
+                          <p className="font-mono text-xs break-all">{route.route}</p>
+                          <p className="text-xs text-muted-foreground mt-1">{route.count} requests · {route.errors} errors</p>
+                        </div>
+                      )) : (
+                        <p className="px-4 py-6 text-xs text-muted-foreground text-center">No requests in this category yet.</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             <div>

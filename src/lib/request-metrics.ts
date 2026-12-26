@@ -79,11 +79,18 @@ function classifyRequest(req: Request): "user" | "admin" | "other" {
     || path.startsWith("/api/auth/email-otp")
     || path.startsWith("/api/auth/signup")
     || path.startsWith("/api/auth/forgot-password")
+    || (method === "GET" && /^\/api\/markets\/[^/]+$/.test(path))
+    || (method === "GET" && /^\/api\/markets2\/[^/]+$/.test(path))
   ) return "user";
-  if (path === "/api/auth/login" || path === "/api/auth/me") return "admin";
+  if (path === "/api/auth/login" || path === "/api/auth/me" || path.startsWith("/api/admin")) return "admin";
   if (
-    path.startsWith("/api/admin/")
-    || path.startsWith("/api/dashboard/")
+    path === "/api/markets"
+    || path === "/api/markets2"
+    || /^\/api\/markets\/[^/]+\/chart$/.test(path)
+    || /^\/api\/markets2\/[^/]+\/results/.test(path)
+  ) return "other";
+  if (
+    path.startsWith("/api/dashboard/")
     || path.startsWith("/api/users")
     || path.startsWith("/api/deposits")
     || path.startsWith("/api/withdrawals")
@@ -99,10 +106,7 @@ function classifyRequest(req: Request): "user" | "admin" | "other" {
     || path.startsWith("/api/results")
     || path.startsWith("/api/bids")
   ) return "admin";
-  if (
-    (path.startsWith("/api/markets") || path.startsWith("/api/markets2"))
-    && method !== "GET"
-  ) return "admin";
+  if (path.startsWith("/api/markets") || path.startsWith("/api/markets2")) return "admin";
   return "other";
 }
 
@@ -175,6 +179,25 @@ export function getRequestMetricsSnapshot() {
     };
   });
 
+  const categoryRoutes = (["user", "admin", "other"] as const).map((category) => {
+    const grouped = new Map<string, { count: number; errors: number; lastAt: string | null }>();
+    for (const request of recentRequests) {
+      if (request.category !== category) continue;
+      const key = `${request.method} ${request.route}`;
+      const aggregate = grouped.get(key) ?? { count: 0, errors: 0, lastAt: null };
+      aggregate.count += 1;
+      if (request.statusCode >= 400) aggregate.errors += 1;
+      aggregate.lastAt = request.timestamp;
+      grouped.set(key, aggregate);
+    }
+    return {
+      category,
+      routes: [...grouped.entries()]
+        .map(([route, aggregate]) => ({ route, ...aggregate }))
+        .sort((a, b) => b.count - a.count),
+    };
+  });
+
   return {
     startedAt: new Date(startedAt).toISOString(),
     uptimeSeconds: Math.floor((now - startedAt) / 1000),
@@ -184,6 +207,7 @@ export function getRequestMetricsSnapshot() {
     requestsLastHour: hourRequests.length,
     statusCounts: Object.fromEntries([...statusCounts.entries()].sort(([a], [b]) => a - b)),
     categorySummary,
+    categoryRoutes,
     routes: [...routeAggregates.entries()]
       .map(([route, aggregate]) => ({
         route,
