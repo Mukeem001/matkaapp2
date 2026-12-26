@@ -11,7 +11,7 @@ type Metrics = {
   activeRequests: number;
   uptimeSeconds: number;
   categorySummary: Array<{ category: "user" | "admin" | "other"; total: number; lastMinute: number; lastHour: number; errors: number }>;
-  categoryRoutes: Array<{ category: "user" | "admin" | "other"; routes: Array<{ route: string; count: number; errors: number; lastAt: string | null }> }>;
+  categoryRoutes: Array<{ category: "user" | "admin" | "other"; routes: Array<{ route: string; count: number; errors: number; lastAt: string | null; avgMs: number; p95Ms: number }> }>;
   scheduledTasks: Array<{ name: string; schedule: string; runCount: number; successCount: number; failureCount: number; lastStartedAt: string | null; lastDurationMs: number | null; lastStatus: "success" | "failure" | "running" | null }>;
   recentRequests: Array<{ timestamp: string; method: string; route: string; statusCode: number; durationMs: number; category: "user" | "admin" | "other" }>;
 };
@@ -79,21 +79,38 @@ export default function RequestAnalytics() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
               {(["user", "admin", "other"] as const).map((category) => {
                 const routes = metrics.categoryRoutes.find((item) => item.category === category)?.routes ?? [];
                 const title = category === "user" ? "User API routes" : category === "admin" ? "Admin API routes" : "Other/Public API routes";
                 return (
-                  <div key={category} className="rounded-xl border border-border/50 overflow-hidden">
+                  <div key={category} className="rounded-xl border border-border/50 overflow-hidden min-w-0">
                     <div className="px-4 py-3 border-b border-border/50 bg-muted/20">
                       <p className="text-sm font-semibold">{title}</p>
+                      <p className="text-xs text-muted-foreground mt-1">{routes.reduce((sum, route) => sum + route.count, 0)} requests · {routes.reduce((sum, route) => sum + route.errors, 0)} errors</p>
                     </div>
-                    <div className="max-h-64 overflow-auto">
+                    <div className="overflow-auto max-h-[420px]">
                       {routes.length ? routes.map((route) => (
-                        <div key={route.route} className="px-4 py-2 border-b border-border/30 last:border-b-0">
-                          <p className="font-mono text-xs break-all">{route.route}</p>
-                          <p className="text-xs text-muted-foreground mt-1">{route.count} requests · {route.errors} errors</p>
-                        </div>
+                        <Table key={route.route}>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead colSpan={4} className="font-mono text-xs whitespace-normal break-all">{route.route}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            <TableRow>
+                              <TableCell><span className="block text-[11px] text-muted-foreground">Requests</span>{route.count}</TableCell>
+                              <TableCell><span className="block text-[11px] text-muted-foreground">Errors</span>{route.errors}</TableCell>
+                              <TableCell><span className="block text-[11px] text-muted-foreground">Avg</span>{route.avgMs} ms</TableCell>
+                              <TableCell><span className="block text-[11px] text-muted-foreground">P95</span>{route.p95Ms} ms</TableCell>
+                            </TableRow>
+                            <TableRow>
+                              <TableCell colSpan={4} className="text-[11px] text-muted-foreground">
+                                Last: {route.lastAt ? format(new Date(route.lastAt), "dd MMM, HH:mm:ss") : "—"}
+                              </TableCell>
+                            </TableRow>
+                          </TableBody>
+                        </Table>
                       )) : (
                         <p className="px-4 py-6 text-xs text-muted-foreground text-center">No requests in this category yet.</p>
                       )}

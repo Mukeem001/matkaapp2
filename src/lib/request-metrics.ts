@@ -180,20 +180,28 @@ export function getRequestMetricsSnapshot() {
   });
 
   const categoryRoutes = (["user", "admin", "other"] as const).map((category) => {
-    const grouped = new Map<string, { count: number; errors: number; lastAt: string | null }>();
+    const grouped = new Map<string, { count: number; errors: number; lastAt: string | null; durations: number[] }>();
     for (const request of recentRequests) {
       if (request.category !== category) continue;
       const key = `${request.method} ${request.route}`;
-      const aggregate = grouped.get(key) ?? { count: 0, errors: 0, lastAt: null };
+      const aggregate = grouped.get(key) ?? { count: 0, errors: 0, lastAt: null, durations: [] };
       aggregate.count += 1;
       if (request.statusCode >= 400) aggregate.errors += 1;
       aggregate.lastAt = request.timestamp;
+      aggregate.durations.push(request.durationMs);
       grouped.set(key, aggregate);
     }
     return {
       category,
       routes: [...grouped.entries()]
-        .map(([route, aggregate]) => ({ route, ...aggregate }))
+        .map(([route, aggregate]) => ({
+          route,
+          count: aggregate.count,
+          errors: aggregate.errors,
+          lastAt: aggregate.lastAt,
+          avgMs: Math.round(aggregate.durations.reduce((sum, duration) => sum + duration, 0) / aggregate.durations.length),
+          p95Ms: Math.round(percentile(aggregate.durations, 95)),
+        }))
         .sort((a, b) => b.count - a.count),
     };
   });
