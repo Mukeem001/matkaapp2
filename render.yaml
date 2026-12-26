@@ -5,8 +5,8 @@ services:
     plan: free
     runtime: node-20
     region: oregon
-    buildCommand: "npm install --legacy-peer-deps && npx tsc --build tsconfig.json && cd lib/db && npm run ensure-core-schema && npm run push-force"
-    startCommand: "npm start"
+    buildCommand: "npm install --legacy-peer-deps && npx tsc --build tsconfig.json"
+    startCommand: "cd lib/db && npm run ensure-core-schema && cd ../.. && npm start"
     healthCheckPath: /api/healthz
     healthCheckInterval: 300
     envVars:
