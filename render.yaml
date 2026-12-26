@@ -21,7 +21,7 @@ services:
       - key: JWT_SECRET
         sync: false
       - key: GOOGLE_FIREBASE_PROJECT_ID
-        sync: false
+        value: splashui-329c5
       - key: FRONTEND_URL
         sync: false
       - key: FRONTEND_URL_WWW
