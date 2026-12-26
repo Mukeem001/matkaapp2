@@ -4,6 +4,7 @@ import { CheckCircle2, XCircle, Clock, Activity, Wifi, RefreshCw } from "lucide-
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import RequestAnalytics from "@/pages/request-analytics";
 
 export default function Logs() {
   const { data: logs, isLoading: logsLoading, refetch } = useGetScraperLogs({ limit: 100 });
@@ -11,6 +12,7 @@ export default function Logs() {
 
   return (
     <div className="space-y-4 sm:space-y-6">
+      <RequestAnalytics />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div className="min-w-0 flex-1">
           <h2 className="text-xl sm:text-2xl font-display font-bold">Scraper Logs</h2>

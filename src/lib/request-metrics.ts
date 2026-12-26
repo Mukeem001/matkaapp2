@@ -6,6 +6,7 @@ type RecentRequest = {
   route: string;
   statusCode: number;
   durationMs: number;
+  category: "user" | "admin" | "other";
 };
 
 type RouteAggregate = {
@@ -21,6 +22,89 @@ const routeAggregates = new Map<string, RouteAggregate>();
 const statusCounts = new Map<number, number>();
 let activeRequests = 0;
 let totalRequests = 0;
+
+type ScheduledTaskRun = {
+  name: string;
+  schedule: string;
+  runCount: number;
+  successCount: number;
+  failureCount: number;
+  lastStartedAt: string | null;
+  lastCompletedAt: string | null;
+  lastDurationMs: number | null;
+  lastStatus: "success" | "failure" | "running" | null;
+};
+
+const scheduledTasks = new Map<string, ScheduledTaskRun>();
+
+export function recordScheduledTaskStart(name: string, schedule: string): number {
+  const task = scheduledTasks.get(name) ?? {
+    name,
+    schedule,
+    runCount: 0,
+    successCount: 0,
+    failureCount: 0,
+    lastStartedAt: null,
+    lastCompletedAt: null,
+    lastDurationMs: null,
+    lastStatus: null,
+  };
+  task.schedule = schedule;
+  task.runCount += 1;
+  task.lastStartedAt = new Date().toISOString();
+  task.lastStatus = "running";
+  scheduledTasks.set(name, task);
+  return Date.now();
+}
+
+export function recordScheduledTaskComplete(name: string, startedAtMs: number, success: boolean): void {
+  const task = scheduledTasks.get(name);
+  if (!task) return;
+  task.lastCompletedAt = new Date().toISOString();
+  task.lastDurationMs = Date.now() - startedAtMs;
+  task.lastStatus = success ? "success" : "failure";
+  if (success) task.successCount += 1;
+  else task.failureCount += 1;
+  scheduledTasks.set(name, task);
+}
+
+function classifyRequest(req: Request): "user" | "admin" | "other" {
+  const path = req.path;
+  const method = req.method.toUpperCase();
+  if (
+    path.startsWith("/api/user")
+    || path.startsWith("/api/bids2")
+    || path.startsWith("/api/auth/user")
+    || path.startsWith("/api/auth/google-login")
+    || path.startsWith("/api/auth/email-otp")
+    || path.startsWith("/api/auth/signup")
+    || path.startsWith("/api/auth/forgot-password")
+  ) return "user";
+  if (path === "/api/auth/login" || path === "/api/auth/me") return "admin";
+  if (
+    path.startsWith("/api/admin/")
+    || path.startsWith("/api/dashboard/")
+    || path.startsWith("/api/users")
+    || path.startsWith("/api/deposits")
+    || path.startsWith("/api/withdrawals")
+    || path.startsWith("/api/game-rates")
+    || path.startsWith("/api/settings")
+    || path.startsWith("/api/upi-methods")
+    || path.startsWith("/api/apk-files")
+    || path.startsWith("/api/notices")
+    || path.startsWith("/api/notifications")
+    || path.startsWith("/api/scraper")
+    || path.startsWith("/api/debug")
+    || path.startsWith("/api/setup")
+    || path.startsWith("/api/results")
+    || path.startsWith("/api/bids")
+  ) return "admin";
+  if (
+    (path.startsWith("/api/markets") || path.startsWith("/api/markets2"))
+    && method !== "GET"
+  ) return "admin";
+  return "other";
+}
 
 function percentile(values: number[], percentileValue: number): number {
   if (values.length === 0) return 0;
@@ -67,6 +151,7 @@ export function requestMetricsMiddleware(req: Request, res: Response, next: Next
       route: routePath || "/",
       statusCode: res.statusCode,
       durationMs: Math.round(durationMs),
+      category: classifyRequest(req),
     });
     if (recentRequests.length > 2000) recentRequests.shift();
   });
@@ -79,6 +164,17 @@ export function getRequestMetricsSnapshot() {
   const minuteRequests = recentRequests.filter((request) => new Date(request.timestamp).getTime() >= now - 60_000);
   const hourRequests = recentRequests.filter((request) => new Date(request.timestamp).getTime() >= now - 60 * 60_000);
 
+  const categorySummary = (["user", "admin", "other"] as const).map((category) => {
+    const requests = recentRequests.filter((request) => request.category === category);
+    return {
+      category,
+      total: requests.length,
+      lastMinute: requests.filter((request) => new Date(request.timestamp).getTime() >= now - 60_000).length,
+      lastHour: requests.filter((request) => new Date(request.timestamp).getTime() >= now - 60 * 60_000).length,
+      errors: requests.filter((request) => request.statusCode >= 400).length,
+    };
+  });
+
   return {
     startedAt: new Date(startedAt).toISOString(),
     uptimeSeconds: Math.floor((now - startedAt) / 1000),
@@ -87,6 +183,7 @@ export function getRequestMetricsSnapshot() {
     requestsLastMinute: minuteRequests.length,
     requestsLastHour: hourRequests.length,
     statusCounts: Object.fromEntries([...statusCounts.entries()].sort(([a], [b]) => a - b)),
+    categorySummary,
     routes: [...routeAggregates.entries()]
       .map(([route, aggregate]) => ({
         route,
@@ -98,5 +195,6 @@ export function getRequestMetricsSnapshot() {
       }))
       .sort((a, b) => b.count - a.count),
     recentRequests: [...recentRequests].reverse().slice(0, 200),
+    scheduledTasks: [...scheduledTasks.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

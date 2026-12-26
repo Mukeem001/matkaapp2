@@ -15,6 +15,7 @@ import {
   syncConfirmedGatewayDeposits,
   validateGatewayTokenEncryptionKey,
 } from "./payment-gateway.js";
+import { recordScheduledTaskComplete, recordScheduledTaskStart } from "./request-metrics.js";
 
 let schedulerTask: cron.ScheduledTask | null = null;
 let midnightResetTask: cron.ScheduledTask | null = null;
@@ -56,13 +57,17 @@ async function runGatewayPaymentSync(): Promise<void> {
     return;
   }
   gatewayPaymentSyncInProgress = true;
+  const taskStartedAt = recordScheduledTaskStart("Gateway payment sync", "10s pending / 5m idle");
+  let taskSucceeded = true;
   let hasPendingDeposits = false;
   try {
     hasPendingDeposits = await syncConfirmedGatewayDeposits();
   } catch (error) {
+    taskSucceeded = false;
     console.error("[Payment Gateway] Deposit sync failed:", error);
     hasPendingDeposits = true;
   } finally {
+    recordScheduledTaskComplete("Gateway payment sync", taskStartedAt, taskSucceeded);
     gatewayPaymentSyncInProgress = false;
     const shouldSyncSoon = hasPendingDeposits || gatewayPaymentSyncWakeRequested;
     gatewayPaymentSyncWakeRequested = false;
@@ -79,6 +84,8 @@ async function pingKeepAliveUrl(url: string): Promise<void> {
   }
 
   keepAlivePingInProgress = true;
+  const taskStartedAt = recordScheduledTaskStart("Keep-alive ping", "Every 10 minutes");
+  let taskSucceeded = true;
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -92,8 +99,10 @@ async function pingKeepAliveUrl(url: string): Promise<void> {
     await response.body?.cancel();
     console.log(`[Keep Alive] Ping successful (HTTP ${response.status})`);
   } catch (error) {
+    taskSucceeded = false;
     console.error("[Keep Alive] Ping failed:", error);
   } finally {
+    recordScheduledTaskComplete("Keep-alive ping", taskStartedAt, taskSucceeded);
     keepAlivePingInProgress = false;
   }
 }
@@ -343,6 +352,8 @@ export function startScheduler() {
       return;
     }
 
+    const taskStartedAt = recordScheduledTaskStart("Market result & bid scheduler", "Every 5 minutes");
+    let taskSucceeded = true;
     isRunning = true;
     lastRunAt = new Date();
     console.log(`[Scheduler] Running at ${lastRunAt.toISOString()}`);
@@ -350,7 +361,9 @@ export function startScheduler() {
     try {
       await db.execute?.('select 1');
     } catch {
+      taskSucceeded = false;
       console.error("[Scheduler] DB not reachable (skipping this tick): ECONNREFUSED/connection error");
+      recordScheduledTaskComplete("Market result & bid scheduler", taskStartedAt, taskSucceeded);
       isRunning = false;
       return;
     }
@@ -464,8 +477,10 @@ export function startScheduler() {
         });
       }
     } catch (err) {
+      taskSucceeded = false;
       console.error("[Scheduler] Error:", err);
     } finally {
+      recordScheduledTaskComplete("Market result & bid scheduler", taskStartedAt, taskSucceeded);
       isRunning = false;
     }
   });
@@ -479,8 +494,15 @@ export function startScheduler() {
   }
 
   midnightResetTask = cron.schedule("0 0 * * *", async () => {
+    const taskStartedAt = recordScheduledTaskStart("Daily market reset", "Midnight");
     console.log("[Daily Reset] Triggering at 00:00...");
-    await resetMarketsAtMidnight();
+    try {
+      await resetMarketsAtMidnight();
+      recordScheduledTaskComplete("Daily market reset", taskStartedAt, true);
+    } catch (error) {
+      console.error("[Daily Reset] Failed:", error);
+      recordScheduledTaskComplete("Daily market reset", taskStartedAt, false);
+    }
   });
 
   console.log("[Daily Reset] Scheduled to run at 00:00 UTC daily");
