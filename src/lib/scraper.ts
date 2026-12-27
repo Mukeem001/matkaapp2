@@ -535,7 +535,7 @@ export async function scrapeDpBossTax(
         continue;
       }
 
-      const value = $(row).nextAll(".h9").first().text().trim();
+      const value = $(row).nextUntil(".h8", ".h9").first().text().trim();
       const parsed = parseDpBossResult(value);
       if (parsed) {
         logM1(`DPBOSS live result for ${marketName}: ${value}`);
@@ -1117,11 +1117,7 @@ export async function fetchAndUpdateMarketResult(
     return {
       success: false,
       message: scraped.failureReason,
-      data: {
-        openResult: existingResult?.openResult ?? "XX",
-        jodiResult: existingResult?.jodiResult ?? "XX",
-        closeResult: existingResult?.closeResult ?? "XX",
-      },
+      data: null,
     };
   }
 
@@ -1132,11 +1128,7 @@ export async function fetchAndUpdateMarketResult(
     return {
       success: false,
       message: errorMessage,
-      data: {
-        openResult: existingResult?.openResult ?? "XX",
-        jodiResult: existingResult?.jodiResult ?? "XX",
-        closeResult: existingResult?.closeResult ?? "XX",
-      },
+      data: null,
     };
   }
 
