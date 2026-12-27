@@ -515,13 +515,18 @@ export async function scrapeDpBossTax(
 
     if (opts?.allowFinalResult) {
       const parsedFinalResult = parseFinalResultSection();
-      if (parsedFinalResult) {
-        if (hasCompleteMarketResult(parsedFinalResult)) return parsedFinalResult;
-        finalResult = parsedFinalResult;
-        warnM1(`DPBoss final result for ${marketName} is incomplete; checking live result as a provisional fallback`);
-      } else {
-        logM1(`No final result block found in dpboss.tkt-val for ${marketName}`);
+      if (parsedFinalResult && hasCompleteMarketResult(parsedFinalResult)) {
+        return parsedFinalResult;
       }
+
+      if (parsedFinalResult) {
+        warnM1(`DPBoss final result for ${marketName} is incomplete; refusing live-widget fallback for closed market`);
+      } else {
+        logM1(`No final result block found in dpboss.tkt-val for closed market ${marketName}; refusing live-widget fallback`);
+      }
+      return {
+        failureReason: `DPBoss final result is not available or is incomplete for closed market "${marketName}"`,
+      };
     }
 
     // Only read the current live-result widget. The page also contains
